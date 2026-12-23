@@ -76,7 +76,7 @@ export const WORKFLOW_NAV_ITEMS: NavItem[] = [
     href: "/automation",
     icon: "automation",
     subtitle: "Workflow rules and automated reminders",
-    available: false,
+    available: true,
   },
   {
     label: "AI Assistant",
