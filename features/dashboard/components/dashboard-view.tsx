@@ -2,38 +2,59 @@
 
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { BarChart } from "@/components/shared/bar-chart";
+import { DateRangeControl } from "@/components/shared/date-range-control";
 import {
+  AlertTriangleIcon,
   ArrowUpRightIcon,
+  BarChartIcon,
+  CalendarIcon,
+  CheckSquareIcon,
   ChevronDownIcon,
   ClockIcon,
   FileTextIcon,
   PlusIcon,
+  RefreshCwIcon,
   SparklesIcon,
   UsersIcon,
 } from "@/components/shared/icons";
 import { StatCard } from "@/components/shared/stat-card";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { cn, formatCurrency } from "@/lib/formatters";
+import { cn, formatCurrency, formatDate } from "@/lib/formatters";
+import type { InvoiceStatus } from "@/types";
 import { useDashboard } from "../hooks/use-dashboard";
-import type { ChartRange } from "../types";
 
-const QUICK_CREATE_LINKS = [
-  { label: "New Customer", href: "/customers" },
-  { label: "Create Invoice", href: "/invoices" },
-  { label: "Record Payment", href: "/payments" },
-  { label: "Schedule Meeting", href: "/meetings" },
-  { label: "Create Task", href: "/tasks" },
+const QUICK_ACTIONS = [
+  { label: "Create customer", href: "/customers", icon: UsersIcon },
+  { label: "Create invoice", href: "/invoices", icon: FileTextIcon },
+  { label: "Record payment", href: "/payments", icon: ArrowUpRightIcon },
+  { label: "Create task", href: "/tasks", icon: CheckSquareIcon },
+  { label: "Schedule meeting", href: "/meetings", icon: CalendarIcon },
+];
+
+const STATUS_ORDER: Array<{
+  key: InvoiceStatus;
+  barClass: string;
+  tone: "success" | "info" | "warning" | "danger" | "neutral";
+}> = [
+  { key: "Paid", barClass: "bg-success-fg", tone: "success" },
+  { key: "Partially Paid", barClass: "bg-info-fg", tone: "info" },
+  { key: "Pending", barClass: "bg-warning-fg", tone: "warning" },
+  { key: "Overdue", barClass: "bg-danger-fg", tone: "danger" },
+  { key: "Draft", barClass: "bg-muted-subtle", tone: "neutral" },
 ];
 
 export function DashboardView() {
   const {
     range,
     setRange,
-    chart,
-    metrics,
-    reminders,
+    snapshot,
+    recentActivity,
+    upcomingMeetings,
+    pendingTasks,
     recentInvoices,
-    dashboardTasks,
+    lastRefreshedLabel,
+    handleRefresh,
     toggleTask,
   } = useDashboard();
 
@@ -65,189 +86,392 @@ export function DashboardView() {
     };
   }, [createMenuOpen]);
 
+  const statusTone = (status: InvoiceStatus) => {
+    if (status === "Paid") return "success";
+    if (status === "Partially Paid") return "info";
+    if (status === "Overdue") return "danger";
+    if (status === "Draft") return "neutral";
+    return "warning";
+  };
+
   return (
     <div className="mx-auto max-w-[1500px] p-5 md:p-9">
-      {/* Greeting & Quick Create */}
-      <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      {/* A. Page Header */}
+      <div className="mb-8 flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight md:text-[28px]">
-            Good afternoon, Admin
+            Business Overview
           </h1>
           <p className="mt-1.5 text-sm text-muted">
-            Here&apos;s what&apos;s happening with your business today.
+            Live metrics calculated from your BuzzFlow workspace records ({snapshot.range.label}).
           </p>
         </div>
 
-        <div ref={createMenuRef} className="relative self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <DateRangeControl value={range} onChange={setRange} />
+
           <button
             type="button"
-            onClick={() => setCreateMenuOpen((open) => !open)}
-            aria-expanded={createMenuOpen}
-            aria-haspopup="menu"
-            className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-accent-foreground shadow-sm transition hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={handleRefresh}
+            aria-label="Recalculate dashboard metrics from local workspace data"
+            title="Recalculate metrics from workspace state"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-foreground transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <PlusIcon className="h-4 w-4" />
-            <span>Create new</span>
-            <ChevronDownIcon
-              className={cn(
-                "h-4 w-4 transition-transform",
-                createMenuOpen && "rotate-180"
-              )}
-            />
+            <RefreshCwIcon className="h-3.5 w-3.5 text-muted" />
+            <span className="hidden sm:inline">Recalculate</span>
           </button>
 
-          {createMenuOpen && (
-            <div
-              role="menu"
-              className="absolute right-0 top-[calc(100%+8px)] z-30 w-52 rounded-2xl border border-border bg-surface-elevated p-1.5 shadow-2xl"
+          <div ref={createMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setCreateMenuOpen((open) => !open)}
+              aria-expanded={createMenuOpen}
+              aria-haspopup="menu"
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-foreground shadow-sm transition hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {QUICK_CREATE_LINKS.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  role="menuitem"
-                  onClick={() => setCreateMenuOpen(false)}
-                  className="block rounded-xl px-3 py-2.5 text-sm font-medium text-foreground transition hover:bg-surface-muted hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {item.label}
-                </Link>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+              <PlusIcon className="h-4 w-4" />
+              <span>Quick action</span>
+              <ChevronDownIcon
+                className={cn(
+                  "h-4 w-4 transition-transform",
+                  createMenuOpen && "rotate-180"
+                )}
+              />
+            </button>
 
-      {/* Live Workspace Statistics */}
-      <div className="mb-7 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Total Customers"
-          value={metrics.totalCustomers}
-          helper={`${metrics.activeCustomers} active`}
-          helperTone="success"
-          icon={UsersIcon}
-          iconTone="info"
-        />
-        <StatCard
-          label="Total Invoices"
-          value={metrics.totalInvoices}
-          helper={`${metrics.paidInvoiceCount} paid`}
-          helperTone="success"
-          icon={FileTextIcon}
-          iconTone="accent"
-        />
-        <StatCard
-          label="Payments Received"
-          value={formatCurrency(metrics.paymentsReceived)}
-          helper="Confirmed collections"
-          helperTone="success"
-          icon={ArrowUpRightIcon}
-          iconTone="success"
-        />
-        <StatCard
-          label="Pending & Overdue"
-          value={formatCurrency(metrics.pendingPayments)}
-          helper={`${metrics.unpaidInvoiceCount} unpaid invoice${metrics.unpaidInvoiceCount === 1 ? "" : "s"}`}
-          helperTone="warning"
-          icon={ClockIcon}
-          iconTone="warning"
-        />
-      </div>
-
-      {/* Middle section */}
-      <div className="mb-7 grid grid-cols-1 gap-5 xl:grid-cols-3">
-        {/* Revenue chart */}
-        <div className="rounded-2xl border border-border bg-surface p-6 xl:col-span-2">
-          <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-bold">Business Overview</h3>
-              <p className="mt-1 text-xs text-muted">
-                Payment collection overview ({chart.label})
-              </p>
-            </div>
-
-            <label className="sr-only" htmlFor="dashboard-chart-range">
-              Select chart timeframe
-            </label>
-            <select
-              id="dashboard-chart-range"
-              value={range}
-              onChange={(event) => setRange(event.target.value as ChartRange)}
-              className="rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground outline-none transition focus:border-accent"
-            >
-              <option value="7d">Last 7 days</option>
-              <option value="30d">Last 30 days</option>
-              <option value="12m">Last 12 months</option>
-            </select>
-          </div>
-
-          <div
-            role="img"
-            aria-label={`Payment collection bar chart for ${chart.label}`}
-            className="flex h-[196px] items-end justify-between gap-2 px-1 sm:gap-3"
-          >
-            {chart.values.map((value, index) => (
+            {createMenuOpen && (
               <div
-                key={`${range}-${chart.labels[index]}`}
-                className="flex h-full flex-1 flex-col items-center justify-end gap-2"
+                role="menu"
+                className="absolute right-0 top-[calc(100%+8px)] z-30 w-52 rounded-2xl border border-border bg-surface-elevated p-1.5 shadow-2xl"
               >
-                <div
-                  title={`${chart.labels[index]}: ${value}%`}
-                  className="w-full max-w-[48px] rounded-t-lg bg-chart-bar transition-all duration-300 hover:bg-chart-bar-hover"
-                  style={{ height: `${value}%` }}
-                />
-                <span className="text-[11px] text-muted">{chart.labels[index]}</span>
+                {QUICK_ACTIONS.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      role="menuitem"
+                      onClick={() => setCreateMenuOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium text-foreground transition hover:bg-surface-muted hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Icon className="h-4 w-4 text-muted" />
+                      <span>{item.label}</span>
+                    </Link>
+                  );
+                })}
               </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Upcoming Reminders (synced with live records) */}
-        <div className="rounded-2xl border border-border bg-surface p-6">
-          <h3 className="font-bold">Upcoming Reminders</h3>
-          <p className="mb-6 mt-1 text-xs text-muted">Derived from your workspace data</p>
-
-          <div className="space-y-4">
-            {reminders.length > 0 ? (
-              reminders.map((item) => (
-                <Link
-                  key={item.id}
-                  href={item.href}
-                  className="-mx-2 flex items-center gap-3 rounded-xl p-2 transition hover:bg-surface-muted"
-                >
-                  <div
-                    className={cn(
-                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl",
-                      item.iconClass
-                    )}
-                  >
-                    <ClockIcon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold">{item.title}</p>
-                    <p className="mt-0.5 truncate text-xs text-muted">{item.detail}</p>
-                  </div>
-                  <span className="whitespace-nowrap text-[11px] text-muted">
-                    {item.time}
-                  </span>
-                </Link>
-              ))
-            ) : (
-              <p className="py-6 text-center text-xs text-muted">
-                No urgent reminders right now.
-              </p>
             )}
           </div>
         </div>
       </div>
 
-      {/* Bottom section */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {/* Recent invoices (synced with /invoices) */}
-        <div className="rounded-2xl border border-border bg-surface p-6">
-          <div className="mb-6 flex items-center justify-between">
+      {lastRefreshedLabel && (
+        <p className="-mt-5 mb-6 text-xs text-muted">
+          Recalculated from local workspace state at {lastRefreshedLabel}.
+        </p>
+      )}
+
+      {/* B. KPI Cards (6 clickable, zero fabricated growth percentages) */}
+      <div className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <StatCard
+          label="Total Customers"
+          value={snapshot.customers.totalCustomers}
+          helper={`${snapshot.customers.activeCustomers} active · ${snapshot.customers.inactiveCustomers} inactive`}
+          helperTone="info"
+          icon={UsersIcon}
+          iconTone="info"
+          href="/customers"
+        />
+        <StatCard
+          label="Total Invoices"
+          value={snapshot.invoices.totalInvoices}
+          helper={`${snapshot.invoicesInRangeCount} issued in ${snapshot.range.label.toLowerCase()}`}
+          helperTone="accent"
+          icon={FileTextIcon}
+          iconTone="accent"
+          href="/invoices"
+        />
+        <StatCard
+          label="Collected Payments"
+          value={formatCurrency(snapshot.collectedInRange)}
+          helper={`${snapshot.collectedCountInRange} paid in ${snapshot.range.label.toLowerCase()} · ${formatCurrency(snapshot.allTimeCollected)} total`}
+          helperTone="success"
+          icon={ArrowUpRightIcon}
+          iconTone="success"
+          href="/payments"
+        />
+        <StatCard
+          label="Outstanding Balance"
+          value={formatCurrency(snapshot.invoices.outstandingBalance)}
+          helper={
+            snapshot.invoices.draftCount > 0
+              ? `Excludes ${snapshot.invoices.draftCount} draft invoice${snapshot.invoices.draftCount === 1 ? "" : "s"}`
+              : "Unpaid non-draft invoices"
+          }
+          helperTone="warning"
+          icon={ClockIcon}
+          iconTone="warning"
+          href="/invoices"
+        />
+        <StatCard
+          label="Overdue Invoices"
+          value={snapshot.invoices.overdueCount}
+          helper={`${formatCurrency(snapshot.invoices.overdueBalance)} overdue balance`}
+          helperTone="danger"
+          icon={AlertTriangleIcon}
+          iconTone="danger"
+          href="/invoices"
+        />
+        <StatCard
+          label="Pending Tasks"
+          value={snapshot.operations.pendingTasks}
+          helper={`${snapshot.operations.overdueTasks} overdue · ${snapshot.operations.completionRate}% complete`}
+          helperTone={snapshot.operations.overdueTasks > 0 ? "danger" : "success"}
+          icon={CheckSquareIcon}
+          iconTone="accent"
+          href="/tasks"
+        />
+      </div>
+
+      {/* C. Revenue Overview & D. Invoice Overview */}
+      <div className="mb-7 grid grid-cols-1 gap-5 xl:grid-cols-3">
+        <div className="rounded-2xl border border-border bg-surface p-6 xl:col-span-2">
+          <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h3 className="font-bold">Recent Invoices</h3>
-              <p className="mt-1 text-xs text-muted">Latest billing activity</p>
+              <h2 className="text-base font-bold">Collected Revenue Overview</h2>
+              <p className="mt-1 text-xs text-muted">
+                Grouped strictly by Paid payment dates ({snapshot.range.startIso} to{" "}
+                {snapshot.range.endIso})
+              </p>
+            </div>
+
+            <div className="text-right">
+              <p className="text-lg font-bold tracking-tight">
+                {formatCurrency(snapshot.collectedInRange)}
+              </p>
+              <Link
+                href="/analytics"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
+              >
+                <BarChartIcon className="h-3.5 w-3.5" />
+                <span>Full analytics →</span>
+              </Link>
+            </div>
+          </div>
+
+          <BarChart
+            points={snapshot.revenueSeries.points}
+            valueMode="currency"
+            ariaLabel={`Collected payments bar chart for ${snapshot.range.label}`}
+            emptyMessage={`No collected payments recorded in the ${snapshot.range.label.toLowerCase()}.`}
+          />
+        </div>
+
+        {/* D. Invoice Status Overview */}
+        <div className="rounded-2xl border border-border bg-surface p-6">
+          <div className="mb-5 flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold">Invoice Overview</h2>
+              <p className="mt-1 text-xs text-muted">
+                Status breakdown (reconciled with payments)
+              </p>
+            </div>
+            <Link
+              href="/invoices"
+              className="text-xs font-semibold text-accent hover:underline"
+            >
+              View →
+            </Link>
+          </div>
+
+          <div className="space-y-4">
+            {STATUS_ORDER.map((item) => {
+              const count = snapshot.invoices.statusCounts[item.key];
+              const pct =
+                snapshot.invoices.totalInvoices > 0
+                  ? Math.round((count / snapshot.invoices.totalInvoices) * 100)
+                  : 0;
+              return (
+                <div key={item.key}>
+                  <div className="mb-1.5 flex items-center justify-between text-xs">
+                    <StatusBadge label={item.key} tone={item.tone} />
+                    <span className="font-semibold text-foreground">
+                      {count} <span className="font-normal text-muted">({pct}%)</span>
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-surface-muted">
+                    <div
+                      className={cn("h-full rounded-full transition-all", item.barClass)}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* E. Recent Activity & F. Upcoming Tasks & Meetings */}
+      <div className="mb-7 grid grid-cols-1 gap-5 xl:grid-cols-2">
+        {/* Recent Activity */}
+        <div className="rounded-2xl border border-border bg-surface p-6">
+          <div className="mb-5 flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold">Recent Activity</h2>
+              <p className="mt-1 text-xs text-muted">
+                Derived from actual record dates and live session actions
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {recentActivity.length > 0 ? (
+              recentActivity.map((event) => (
+                <Link
+                  key={event.id}
+                  href={event.href}
+                  className="-mx-2 flex items-start justify-between gap-3 rounded-xl px-2 py-2.5 transition hover:bg-surface-muted"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold">{event.title}</p>
+                    <p className="mt-0.5 truncate text-xs text-muted">{event.detail}</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <span className="whitespace-nowrap text-[11px] text-muted">
+                      {formatDate(event.date, { day: "numeric", month: "short" })}
+                    </span>
+                    <p className="text-[10px] font-medium text-accent">
+                      {event.isLive ? "Live" : "Record"}
+                    </p>
+                  </div>
+                </Link>
+              ))
+            ) : (
+              <p className="py-8 text-center text-sm text-muted">
+                No activity recorded yet.
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Upcoming Tasks & Meetings */}
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-border bg-surface p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold">Upcoming Meetings</h2>
+                <p className="mt-0.5 text-xs text-muted">Next scheduled sessions</p>
+              </div>
+              <Link
+                href="/meetings"
+                className="text-xs font-semibold text-accent hover:underline"
+              >
+                View all →
+              </Link>
+            </div>
+
+            <div className="space-y-3">
+              {upcomingMeetings.length > 0 ? (
+                upcomingMeetings.map((meeting) => (
+                  <Link
+                    key={meeting.id}
+                    href="/meetings"
+                    className="-mx-2 flex items-center justify-between gap-3 rounded-xl px-2 py-2 transition hover:bg-surface-muted"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold">{meeting.title}</p>
+                      <p className="mt-0.5 truncate text-xs text-muted">
+                        {meeting.customer} · {meeting.platform}
+                      </p>
+                    </div>
+                    <span className="whitespace-nowrap text-xs font-medium text-info-fg">
+                      {formatDate(meeting.date, { day: "numeric", month: "short" })},{" "}
+                      {meeting.time}
+                    </span>
+                  </Link>
+                ))
+              ) : (
+                <p className="py-4 text-center text-xs text-muted">
+                  No upcoming meetings scheduled.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-border bg-surface p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold">Pending Tasks</h2>
+                <p className="mt-0.5 text-xs text-muted">Check off items directly</p>
+              </div>
+              <Link
+                href="/tasks"
+                className="text-xs font-semibold text-accent hover:underline"
+              >
+                View all →
+              </Link>
+            </div>
+
+            <div>
+              {pendingTasks.length > 0 ? (
+                pendingTasks.map((task) => {
+                  const done = task.status === "Completed";
+                  return (
+                    <label
+                      key={task.id}
+                      className="flex cursor-pointer items-center justify-between gap-3 border-b border-border/60 py-3 last:border-b-0"
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={done}
+                          onChange={() => toggleTask(task.id, done)}
+                          className="h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
+                        />
+                        <span
+                          className={cn(
+                            "truncate text-sm",
+                            done ? "text-muted line-through" : "text-foreground"
+                          )}
+                        >
+                          {task.title}
+                        </span>
+                      </span>
+                      <StatusBadge
+                        label={task.priority}
+                        tone={
+                          task.priority === "Urgent"
+                            ? "danger"
+                            : task.priority === "High"
+                            ? "warning"
+                            : task.priority === "Medium"
+                            ? "info"
+                            : "neutral"
+                        }
+                      />
+                    </label>
+                  );
+                })
+              ) : (
+                <p className="py-4 text-center text-xs text-muted">
+                  All tasks are completed.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom: Recent Invoices + Quick Actions */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
+        <div className="rounded-2xl border border-border bg-surface p-6 xl:col-span-2">
+          <div className="mb-5 flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold">Recent Invoices</h2>
+              <p className="mt-1 text-xs text-muted">
+                Including applied payments and remaining balance
+              </p>
             </div>
             <Link
               href="/invoices"
@@ -258,96 +482,92 @@ export function DashboardView() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left">
+            <table className="w-full min-w-[560px] text-left">
               <thead>
                 <tr className="border-b border-border text-[11px] text-muted">
+                  <th className="pb-3 font-medium">INVOICE</th>
                   <th className="pb-3 font-medium">CUSTOMER</th>
-                  <th className="pb-3 font-medium">AMOUNT</th>
+                  <th className="pb-3 font-medium">TOTAL</th>
+                  <th className="pb-3 font-medium">BALANCE</th>
                   <th className="pb-3 font-medium">STATUS</th>
                 </tr>
               </thead>
               <tbody className="text-sm">
-                {recentInvoices.map((invoice) => (
-                  <tr
-                    key={invoice.id}
-                    className="border-b border-border/60 last:border-b-0"
-                  >
-                    <td className="whitespace-nowrap py-4 font-medium">
-                      {invoice.customer}
-                      <span className="ml-2 text-xs font-normal text-muted">
-                        {invoice.invoiceNo}
-                      </span>
-                    </td>
-                    <td className="py-4 text-muted">{formatCurrency(invoice.amount)}</td>
-                    <td className="py-4">
-                      <StatusBadge
-                        label={invoice.status}
-                        tone={
-                          invoice.status === "Paid"
-                            ? "success"
-                            : invoice.status === "Pending"
-                            ? "warning"
-                            : "danger"
-                        }
-                      />
+                {recentInvoices.length > 0 ? (
+                  recentInvoices.map((inv) => (
+                    <tr
+                      key={inv.id}
+                      className="border-b border-border/60 last:border-b-0"
+                    >
+                      <td className="py-3.5 font-semibold text-accent">
+                        {inv.invoiceNo}
+                      </td>
+                      <td className="whitespace-nowrap py-3.5 font-medium">
+                        {inv.customer}
+                      </td>
+                      <td className="py-3.5 text-muted">
+                        {formatCurrency(inv.totalAmount)}
+                      </td>
+                      <td className="py-3.5 font-medium">
+                        {formatCurrency(inv.outstandingAmount)}
+                      </td>
+                      <td className="py-3.5">
+                        <StatusBadge
+                          label={inv.effectiveStatus}
+                          tone={statusTone(inv.effectiveStatus)}
+                        />
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-sm text-muted">
+                      No invoices recorded yet.
                     </td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
         </div>
 
-        {/* My Tasks (synced with /tasks) */}
-        <div className="rounded-2xl border border-border bg-surface p-6">
-          <div className="mb-6 flex items-center justify-between">
-            <div>
-              <h3 className="font-bold">My Tasks</h3>
-              <p className="mt-1 text-xs text-muted">Synced with your task board</p>
-            </div>
-            <Link
-              href="/tasks"
-              className="text-xs font-semibold text-accent hover:underline"
-            >
-              View all →
-            </Link>
-          </div>
-
+        {/* G. Quick Actions Card */}
+        <div className="flex flex-col justify-between rounded-2xl border border-border bg-surface p-6">
           <div>
-            {dashboardTasks.map((task) => {
-              const done = task.status === "Completed";
-              return (
-                <label
-                  key={task.id}
-                  className="flex cursor-pointer items-center gap-3 border-b border-border/60 py-3.5 last:border-b-0"
-                >
-                  <input
-                    type="checkbox"
-                    checked={done}
-                    onChange={() => toggleTask(task.id, done)}
-                    className="h-4 w-4 rounded accent-[var(--accent)]"
-                  />
-                  <span
-                    className={cn(
-                      "text-sm transition",
-                      done ? "text-muted line-through" : "text-foreground"
-                    )}
+            <h2 className="text-base font-bold">Quick Actions</h2>
+            <p className="mt-1 text-xs text-muted">
+              Jump directly to create or record items
+            </p>
+            <div className="mt-5 grid grid-cols-1 gap-2.5">
+              {QUICK_ACTIONS.map((action) => {
+                const Icon = action.icon;
+                return (
+                  <Link
+                    key={action.href}
+                    href={action.href}
+                    className="flex items-center justify-between rounded-xl border border-border bg-surface-subtle px-4 py-3 text-sm font-medium text-foreground transition hover:border-accent/40 hover:bg-accent-soft hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {task.title}
-                  </span>
-                </label>
-              );
-            })}
+                    <span className="flex items-center gap-3">
+                      <Icon className="h-4 w-4 text-accent" />
+                      <span>{action.label}</span>
+                    </span>
+                    <span aria-hidden="true" className="text-xs text-muted">
+                      →
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="mt-5 flex items-center gap-3 rounded-xl border border-accent-soft-border bg-accent-soft p-4">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface text-accent shadow-xs">
-              <SparklesIcon className="h-5 w-5" />
+          <div className="mt-5 flex items-center gap-3 rounded-xl border border-accent-soft-border bg-accent-soft p-3.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface text-accent shadow-xs">
+              <SparklesIcon className="h-4 w-4" />
             </div>
             <div>
-              <p className="text-sm font-semibold">BuzzFlow AI</p>
-              <p className="mt-0.5 text-xs text-muted">
-                Your business assistant is coming soon.
+              <p className="text-xs font-semibold">BuzzFlow AI</p>
+              <p className="text-[11px] text-muted">
+                Assistant workflow coming soon.
               </p>
             </div>
           </div>

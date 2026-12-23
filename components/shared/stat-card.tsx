@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ComponentType, SVGProps } from "react";
 import { cn } from "@/lib/formatters";
 
@@ -30,6 +31,7 @@ interface StatCardProps {
   icon?: ComponentType<SVGProps<SVGSVGElement>>;
   iconTone?: StatTone;
   highlighted?: boolean;
+  href?: string;
 }
 
 export function StatCard({
@@ -41,16 +43,20 @@ export function StatCard({
   icon: Icon,
   iconTone = "accent",
   highlighted = false,
+  href,
 }: StatCardProps) {
-  return (
-    <div
-      className={cn(
-        "rounded-2xl border p-5 transition hover:border-border-strong",
-        highlighted
-          ? "border-accent-soft-border bg-accent-soft"
-          : "border-border bg-surface hover:shadow-sm"
-      )}
-    >
+  const cardClasses = cn(
+    "block rounded-2xl border p-5 transition",
+    highlighted
+      ? "border-accent-soft-border bg-accent-soft"
+      : "border-border bg-surface",
+    href
+      ? "hover:border-accent/50 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      : "hover:border-border-strong hover:shadow-sm"
+  );
+
+  const inner = (
+    <>
       <div className="flex items-center justify-between gap-3">
         <p className={cn("text-sm", highlighted ? "font-medium text-accent" : "text-muted")}>
           {label}
@@ -72,6 +78,16 @@ export function StatCard({
       {helper && (
         <p className={cn("mt-2 text-xs font-medium", VALUE_TONES[helperTone])}>{helper}</p>
       )}
-    </div>
+    </>
   );
+
+  if (href) {
+    return (
+      <Link href={href} className={cardClasses}>
+        {inner}
+      </Link>
+    );
+  }
+
+  return <div className={cardClasses}>{inner}</div>;
 }

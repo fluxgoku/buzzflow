@@ -214,21 +214,3 @@ export const SEED_TASKS: Task[] = [
     source: "Manual",
   },
 ];
-
-export const DASHBOARD_CHART_SERIES = {
-  "7d": {
-    label: "Last 7 days",
-    values: [40, 65, 48, 85, 58, 95, 72],
-    labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-  },
-  "30d": {
-    label: "Last 30 days",
-    values: [52, 61, 45, 78, 69, 88, 76],
-    labels: ["W1", "W2", "W3", "W4", "W5", "W6", "Now"],
-  },
-  "12m": {
-    label: "Last 12 months",
-    values: [38, 44, 51, 60, 56, 72, 68, 80, 74, 88, 84, 94],
-    labels: ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"],
-  },
-} as const;

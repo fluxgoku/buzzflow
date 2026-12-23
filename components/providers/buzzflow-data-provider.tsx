@@ -8,8 +8,13 @@ import {
   SEED_PAYMENTS,
   SEED_TASKS,
 } from "@/data/mock";
-import { getNextSequentialCode } from "@/lib/formatters";
+import {
+  deriveInvoiceStatus,
+  getPaidPaiseByInvoice,
+} from "@/features/analytics/services/calculations";
+import { formatCurrency, getNextSequentialCode, getTodayIsoLocal } from "@/lib/formatters";
 import type {
+  ActivityEvent,
   Customer,
   EntityId,
   Invoice,
@@ -31,6 +36,7 @@ interface BuzzFlowDataContextValue {
   payments: Payment[];
   meetings: Meeting[];
   tasks: Task[];
+  activityEvents: ActivityEvent[];
   addCustomer: (input: CustomerInput) => Customer;
   updateCustomer: (id: EntityId, input: CustomerInput) => void;
   deleteCustomer: (id: EntityId) => void;
@@ -51,37 +57,99 @@ interface BuzzFlowDataContextValue {
 
 const BuzzFlowDataContext = createContext<BuzzFlowDataContextValue | null>(null);
 
+function reconcileInvoiceStatus(
+  invoices: Invoice[],
+  payments: Payment[],
+  invoiceId: EntityId | undefined
+): Invoice[] {
+  if (invoiceId === undefined) return invoices;
+  const paidMap = getPaidPaiseByInvoice(invoices, payments);
+  const todayIso = getTodayIsoLocal();
+
+  return invoices.map((inv) => {
+    if (inv.id !== invoiceId || inv.status === "Draft") return inv;
+    const paidPaise = paidMap.get(inv.id) ?? 0;
+    const nextStatus = deriveInvoiceStatus(
+      { ...inv, status: paidPaise > 0 ? "Partially Paid" : "Pending" },
+      paidPaise,
+      todayIso
+    );
+    return { ...inv, status: nextStatus };
+  });
+}
+
 export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
   const [customers, setCustomers] = useState<Customer[]>(SEED_CUSTOMERS);
   const [invoices, setInvoices] = useState<Invoice[]>(SEED_INVOICES);
   const [payments, setPayments] = useState<Payment[]>(SEED_PAYMENTS);
   const [meetings, setMeetings] = useState<Meeting[]>(SEED_MEETINGS);
   const [tasks, setTasks] = useState<Task[]>(SEED_TASKS);
+  const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
 
-  const addCustomer = useCallback((input: CustomerInput): Customer => {
-    const created: Customer = { id: Date.now(), ...input };
-    setCustomers((prev) => [created, ...prev]);
-    return created;
+  const recordActivity = useCallback((event: Omit<ActivityEvent, "id" | "date" | "isLive">) => {
+    setActivityEvents((prev) => [
+      {
+        ...event,
+        id: `live-${Date.now()}-${prev.length}`,
+        date: new Date().toISOString(),
+        isLive: true,
+      },
+      ...prev,
+    ]);
   }, []);
 
-  const updateCustomer = useCallback((id: EntityId, input: CustomerInput) => {
-    setCustomers((prev) =>
-      prev.map((customer) => (customer.id === id ? { ...customer, ...input } : customer))
-    );
-    // Keep linked display names in sync when a customer is renamed.
-    setInvoices((prev) =>
-      prev.map((inv) => (inv.customerId === id ? { ...inv, customer: input.name } : inv))
-    );
-    setPayments((prev) =>
-      prev.map((pay) => (pay.customerId === id ? { ...pay, customer: input.name } : pay))
-    );
-    setMeetings((prev) =>
-      prev.map((mtg) => (mtg.customerId === id ? { ...mtg, customer: input.name } : mtg))
-    );
-    setTasks((prev) =>
-      prev.map((tsk) => (tsk.customerId === id ? { ...tsk, customer: input.name } : tsk))
-    );
-  }, []);
+  const addCustomer = useCallback(
+    (input: CustomerInput): Customer => {
+      const todayIso = getTodayIsoLocal();
+      const created: Customer = {
+        id: Date.now(),
+        createdAt: todayIso,
+        updatedAt: todayIso,
+        ...input,
+      };
+      setCustomers((prev) => [created, ...prev]);
+      recordActivity({
+        type: "customer",
+        title: `New customer added: ${created.name}`,
+        detail: created.company,
+        href: "/customers",
+        entityId: created.id,
+      });
+      return created;
+    },
+    [recordActivity]
+  );
+
+  const updateCustomer = useCallback(
+    (id: EntityId, input: CustomerInput) => {
+      const todayIso = getTodayIsoLocal();
+      setCustomers((prev) =>
+        prev.map((customer) =>
+          customer.id === id ? { ...customer, ...input, updatedAt: todayIso } : customer
+        )
+      );
+      setInvoices((prev) =>
+        prev.map((inv) => (inv.customerId === id ? { ...inv, customer: input.name } : inv))
+      );
+      setPayments((prev) =>
+        prev.map((pay) => (pay.customerId === id ? { ...pay, customer: input.name } : pay))
+      );
+      setMeetings((prev) =>
+        prev.map((mtg) => (mtg.customerId === id ? { ...mtg, customer: input.name } : mtg))
+      );
+      setTasks((prev) =>
+        prev.map((tsk) => (tsk.customerId === id ? { ...tsk, customer: input.name } : tsk))
+      );
+      recordActivity({
+        type: "customer",
+        title: `Customer updated: ${input.name}`,
+        detail: input.company,
+        href: "/customers",
+        entityId: id,
+      });
+    },
+    [recordActivity]
+  );
 
   const deleteCustomer = useCallback((id: EntityId) => {
     setCustomers((prev) => prev.filter((customer) => customer.id !== id));
@@ -107,26 +175,48 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
           invoices.map((inv) => inv.invoiceNo),
           "INV"
         ),
+        createdAt: getTodayIsoLocal(),
+        updatedAt: getTodayIsoLocal(),
         ...input,
       };
       setInvoices((prev) => [created, ...prev]);
+      recordActivity({
+        type: "invoice",
+        title: `Invoice created (${created.invoiceNo})`,
+        detail: `${created.customer} · ${formatCurrency(created.amount)}`,
+        href: "/invoices",
+        entityId: created.id,
+      });
       return created;
     },
-    [invoices]
+    [invoices, recordActivity]
   );
 
-  const updateInvoice = useCallback((id: EntityId, input: InvoiceInput) => {
-    setInvoices((prev) =>
-      prev.map((inv) => (inv.id === id ? { ...inv, ...input } : inv))
-    );
-    setPayments((prev) =>
-      prev.map((pay) =>
-        pay.invoiceId === id
-          ? { ...pay, customerId: input.customerId, customer: input.customer }
-          : pay
-      )
-    );
-  }, []);
+  const updateInvoice = useCallback(
+    (id: EntityId, input: InvoiceInput) => {
+      const todayIso = getTodayIsoLocal();
+      setInvoices((prev) =>
+        prev.map((inv) =>
+          inv.id === id ? { ...inv, ...input, updatedAt: todayIso } : inv
+        )
+      );
+      setPayments((prev) =>
+        prev.map((pay) =>
+          pay.invoiceId === id
+            ? { ...pay, customerId: input.customerId, customer: input.customer }
+            : pay
+        )
+      );
+      recordActivity({
+        type: "invoice",
+        title: `Invoice updated`,
+        detail: `${input.customer} · ${input.status}`,
+        href: "/invoices",
+        entityId: id,
+      });
+    },
+    [recordActivity]
+  );
 
   const deleteInvoice = useCallback((id: EntityId) => {
     setInvoices((prev) => prev.filter((inv) => inv.id !== id));
@@ -137,50 +227,58 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
 
   const addPayment = useCallback(
     (input: PaymentInput): Payment => {
+      const todayIso = getTodayIsoLocal();
       const created: Payment = {
         id: Date.now(),
         paymentId: getNextSequentialCode(
           payments.map((pay) => pay.paymentId),
           "PAY"
         ),
+        createdAt: todayIso,
+        updatedAt: todayIso,
         ...input,
       };
-      setPayments((prev) => [created, ...prev]);
-
-      // Keep linked invoice status consistent when a payment is recorded as Paid.
-      if (input.status === "Paid" && input.invoiceId !== undefined) {
-        setInvoices((prev) =>
-          prev.map((inv) =>
-            inv.id === input.invoiceId ? { ...inv, status: "Paid" } : inv
-          )
-        );
-      }
+      const nextPayments = [created, ...payments];
+      setPayments(nextPayments);
+      setInvoices((prev) => reconcileInvoiceStatus(prev, nextPayments, input.invoiceId));
+      recordActivity({
+        type: "payment",
+        title:
+          created.status === "Paid"
+            ? `Payment recorded (${created.paymentId})`
+            : `Pending payment logged (${created.paymentId})`,
+        detail: `${created.customer} · ${formatCurrency(created.amount)}`,
+        href: "/payments",
+        entityId: created.id,
+      });
       return created;
     },
-    [payments]
+    [payments, recordActivity]
   );
 
   const updatePayment = useCallback(
     (id: EntityId, input: PaymentInput) => {
-      const updatedList = payments.map((pay) =>
-        pay.id === id ? { ...pay, ...input } : pay
+      const previous = payments.find((pay) => pay.id === id);
+      const nextPayments = payments.map((pay) =>
+        pay.id === id ? { ...pay, ...input, updatedAt: getTodayIsoLocal() } : pay
       );
-      setPayments(updatedList);
-
-      if (input.invoiceId !== undefined) {
-        const hasPaid = updatedList.some(
-          (pay) => pay.invoiceId === input.invoiceId && pay.status === "Paid"
-        );
-        setInvoices((prev) =>
-          prev.map((inv) => {
-            if (inv.id !== input.invoiceId) return inv;
-            if (hasPaid) return { ...inv, status: "Paid" };
-            return inv.status === "Paid" ? { ...inv, status: "Pending" } : inv;
-          })
-        );
-      }
+      setPayments(nextPayments);
+      setInvoices((prev) => {
+        const afterNew = reconcileInvoiceStatus(prev, nextPayments, input.invoiceId);
+        if (previous?.invoiceId !== undefined && previous.invoiceId !== input.invoiceId) {
+          return reconcileInvoiceStatus(afterNew, nextPayments, previous.invoiceId);
+        }
+        return afterNew;
+      });
+      recordActivity({
+        type: "payment",
+        title: `Payment updated`,
+        detail: `${input.customer} · ${input.status}`,
+        href: "/payments",
+        entityId: id,
+      });
     },
-    [payments]
+    [payments, recordActivity]
   );
 
   const deletePayment = useCallback(
@@ -188,34 +286,42 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
       const target = payments.find((pay) => pay.id === id);
       const remaining = payments.filter((pay) => pay.id !== id);
       setPayments(remaining);
-
-      if (target?.invoiceId !== undefined && target.status === "Paid") {
-        const stillPaid = remaining.some(
-          (pay) => pay.invoiceId === target.invoiceId && pay.status === "Paid"
+      if (target?.invoiceId !== undefined) {
+        setInvoices((prev) =>
+          reconcileInvoiceStatus(prev, remaining, target.invoiceId)
         );
-        if (!stillPaid) {
-          setInvoices((prev) =>
-            prev.map((inv) =>
-              inv.id === target.invoiceId && inv.status === "Paid"
-                ? { ...inv, status: "Pending" }
-                : inv
-            )
-          );
-        }
       }
     },
     [payments]
   );
 
-  const addMeeting = useCallback((input: MeetingInput): Meeting => {
-    const created: Meeting = { id: Date.now(), ...input };
-    setMeetings((prev) => [created, ...prev]);
-    return created;
-  }, []);
+  const addMeeting = useCallback(
+    (input: MeetingInput): Meeting => {
+      const todayIso = getTodayIsoLocal();
+      const created: Meeting = {
+        id: Date.now(),
+        createdAt: todayIso,
+        updatedAt: todayIso,
+        ...input,
+      };
+      setMeetings((prev) => [created, ...prev]);
+      recordActivity({
+        type: "meeting",
+        title: `Meeting scheduled: ${created.title}`,
+        detail: `${created.customer} · ${created.date}`,
+        href: "/meetings",
+        entityId: created.id,
+      });
+      return created;
+    },
+    [recordActivity]
+  );
 
   const updateMeeting = useCallback((id: EntityId, input: MeetingInput) => {
     setMeetings((prev) =>
-      prev.map((meeting) => (meeting.id === id ? { ...meeting, ...input } : meeting))
+      prev.map((meeting) =>
+        meeting.id === id ? { ...meeting, ...input, updatedAt: getTodayIsoLocal() } : meeting
+      )
     );
   }, []);
 
@@ -223,23 +329,56 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
     setMeetings((prev) => prev.filter((meeting) => meeting.id !== id));
   }, []);
 
-  const addTask = useCallback((input: TaskInput): Task => {
-    const created: Task = { id: Date.now(), ...input };
-    setTasks((prev) => [created, ...prev]);
-    return created;
-  }, []);
+  const addTask = useCallback(
+    (input: TaskInput): Task => {
+      const todayIso = getTodayIsoLocal();
+      const created: Task = {
+        id: Date.now(),
+        createdAt: todayIso,
+        updatedAt: todayIso,
+        ...input,
+      };
+      setTasks((prev) => [created, ...prev]);
+      recordActivity({
+        type: "task",
+        title: `Task created: ${created.title}`,
+        detail: created.customer || created.assignee,
+        href: "/tasks",
+        entityId: created.id,
+      });
+      return created;
+    },
+    [recordActivity]
+  );
 
   const updateTask = useCallback((id: EntityId, input: TaskInput) => {
     setTasks((prev) =>
-      prev.map((task) => (task.id === id ? { ...task, ...input } : task))
+      prev.map((task) =>
+        task.id === id ? { ...task, ...input, updatedAt: getTodayIsoLocal() } : task
+      )
     );
   }, []);
 
-  const updateTaskStatus = useCallback((id: EntityId, status: TaskStatus) => {
-    setTasks((prev) =>
-      prev.map((task) => (task.id === id ? { ...task, status } : task))
-    );
-  }, []);
+  const updateTaskStatus = useCallback(
+    (id: EntityId, status: TaskStatus) => {
+      const target = tasks.find((task) => task.id === id);
+      setTasks((prev) =>
+        prev.map((task) =>
+          task.id === id ? { ...task, status, updatedAt: getTodayIsoLocal() } : task
+        )
+      );
+      if (target && status === "Completed") {
+        recordActivity({
+          type: "task",
+          title: `Task completed: ${target.title}`,
+          detail: target.customer || target.assignee,
+          href: "/tasks",
+          entityId: id,
+        });
+      }
+    },
+    [tasks, recordActivity]
+  );
 
   const deleteTask = useCallback((id: EntityId) => {
     setTasks((prev) => prev.filter((task) => task.id !== id));
@@ -252,6 +391,7 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
       payments,
       meetings,
       tasks,
+      activityEvents,
       addCustomer,
       updateCustomer,
       deleteCustomer,
@@ -275,6 +415,7 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
       payments,
       meetings,
       tasks,
+      activityEvents,
       addCustomer,
       updateCustomer,
       deleteCustomer,

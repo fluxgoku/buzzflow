@@ -1,89 +1,91 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { useBuzzFlowData } from "@/components/providers/buzzflow-data-provider";
-import { formatDate } from "@/lib/formatters";
-import { dashboardService } from "../services";
-import type { ChartRange, DashboardReminder } from "../types";
+import { getTodayIsoLocal } from "@/lib/formatters";
+import { computeAnalyticsSnapshot, computeRecentActivity } from "../services";
+import type { DateRangeKey } from "../types";
+
+const noopSubscribe = () => () => {};
+const getServerToday = () => "";
 
 export function useDashboard() {
-  const { customers, invoices, payments, meetings, tasks, updateTaskStatus } =
-    useBuzzFlowData();
-  const [range, setRange] = useState<ChartRange>("7d");
+  const {
+    customers,
+    invoices,
+    payments,
+    meetings,
+    tasks,
+    activityEvents,
+    updateTaskStatus,
+  } = useBuzzFlowData();
 
-  const chart = dashboardService.getChartSeries(range);
+  // Default to "30d" so recent Dec 2026 payments display meaningfully on initial load.
+  const [range, setRange] = useState<DateRangeKey>("30d");
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [lastRefreshedLabel, setLastRefreshedLabel] = useState<string | null>(null);
 
-  const metrics = useMemo(() => {
-    const paymentsReceived = payments
-      .filter((pay) => pay.status === "Paid")
-      .reduce((sum, pay) => sum + pay.amount, 0);
+  const todayIso = useSyncExternalStore(noopSubscribe, getTodayIsoLocal, getServerToday);
+  const referenceDateIso = todayIso || "2026-12-23";
 
-    const unpaidInvoices = invoices.filter((inv) => inv.status !== "Paid");
-    const pendingPayments = unpaidInvoices.reduce((sum, inv) => sum + inv.amount, 0);
+  const snapshot = useMemo(() => {
+    void refreshCount;
+    return computeAnalyticsSnapshot({
+      customers,
+      invoices,
+      payments,
+      meetings,
+      tasks,
+      rangeKey: range,
+      referenceDateIso,
+    });
+  }, [customers, invoices, payments, meetings, tasks, range, referenceDateIso, refreshCount]);
 
-    return {
-      totalCustomers: customers.length,
-      activeCustomers: customers.filter((c) => c.status === "Active").length,
-      totalInvoices: invoices.length,
-      paidInvoiceCount: invoices.filter((inv) => inv.status === "Paid").length,
-      paymentsReceived,
-      pendingPayments,
-      unpaidInvoiceCount: unpaidInvoices.length,
-    };
-  }, [customers, invoices, payments]);
+  const recentActivity = useMemo(
+    () =>
+      computeRecentActivity(
+        invoices,
+        payments,
+        meetings,
+        tasks,
+        activityEvents,
+        6
+      ),
+    [invoices, payments, meetings, tasks, activityEvents]
+  );
 
-  const reminders = useMemo<DashboardReminder[]>(() => {
-    const items: DashboardReminder[] = [];
+  const upcomingMeetings = useMemo(
+    () =>
+      meetings
+        .filter((meeting) => meeting.status === "Upcoming")
+        .sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`))
+        .slice(0, 3),
+    [meetings]
+  );
 
-    const urgentInvoice =
-      invoices.find((inv) => inv.status === "Overdue") ??
-      invoices.find((inv) => inv.status === "Pending");
+  const pendingTasks = useMemo(
+    () =>
+      tasks
+        .filter((task) => task.status !== "Completed")
+        .sort((a, b) => {
+          const dateA = a.dueDate || "9999-12-31";
+          const dateB = b.dueDate || "9999-12-31";
+          return dateA.localeCompare(dateB);
+        })
+        .slice(0, 4),
+    [tasks]
+  );
 
-    if (urgentInvoice) {
-      items.push({
-        id: `inv-${urgentInvoice.id}`,
-        title:
-          urgentInvoice.status === "Overdue"
-            ? "Overdue invoice follow-up"
-            : "Invoice payment due",
-        detail: `${urgentInvoice.customer} (${urgentInvoice.invoiceNo})`,
-        time: formatDate(urgentInvoice.dueDate, { day: "numeric", month: "short" }),
-        href: "/invoices",
-        iconClass:
-          urgentInvoice.status === "Overdue"
-            ? "bg-danger-bg text-danger-fg"
-            : "bg-warning-bg text-warning-fg",
-      });
-    }
-
-    const nextMeeting = meetings.find((mtg) => mtg.status === "Upcoming");
-    if (nextMeeting) {
-      items.push({
-        id: `mtg-${nextMeeting.id}`,
-        title: nextMeeting.title,
-        detail: nextMeeting.customer,
-        time: formatDate(nextMeeting.date, { day: "numeric", month: "short" }),
-        href: "/meetings",
-        iconClass: "bg-info-bg text-info-fg",
-      });
-    }
-
-    const openTask = tasks.find((task) => task.status !== "Completed");
-    if (openTask) {
-      items.push({
-        id: `tsk-${openTask.id}`,
-        title: openTask.title,
-        detail: openTask.customer || openTask.assignee,
-        time: openTask.dueDate
-          ? formatDate(openTask.dueDate, { day: "numeric", month: "short" })
-          : "Open",
-        href: "/tasks",
-        iconClass: "bg-accent-soft text-accent",
-      });
-    }
-
-    return items;
-  }, [invoices, meetings, tasks]);
+  const handleRefresh = () => {
+    setRefreshCount((prev) => prev + 1);
+    setLastRefreshedLabel(
+      new Date().toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    );
+  };
 
   const toggleTask = (id: number | string, currentlyCompleted: boolean) => {
     updateTaskStatus(id, currentlyCompleted ? "To Do" : "Completed");
@@ -92,11 +94,13 @@ export function useDashboard() {
   return {
     range,
     setRange,
-    chart,
-    metrics,
-    reminders,
-    recentInvoices: invoices.slice(0, 4),
-    dashboardTasks: tasks.slice(0, 4),
+    snapshot,
+    recentActivity,
+    upcomingMeetings,
+    pendingTasks,
+    recentInvoices: snapshot.invoices.perInvoice.slice(0, 4),
+    lastRefreshedLabel,
+    handleRefresh,
     toggleTask,
   };
 }

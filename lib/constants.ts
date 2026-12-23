@@ -66,7 +66,7 @@ export const MENU_NAV_ITEMS: NavItem[] = [
     href: "/analytics",
     icon: "analytics",
     subtitle: "Business insights and revenue trends",
-    available: false,
+    available: true,
   },
 ];
 

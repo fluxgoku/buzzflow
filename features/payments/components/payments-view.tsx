@@ -77,7 +77,7 @@ export function PaymentsView() {
           <div>
             <h2 className="text-lg font-bold">All Payments</h2>
             <p className="mt-1 text-xs text-muted">
-              View and manage your payment records. Marking a payment Paid syncs its invoice.
+              View and manage your payment records. Paid amounts automatically reconcile linked invoice balances.
             </p>
           </div>
 
@@ -188,10 +188,13 @@ export function PaymentsView() {
               <option value="">Select invoice</option>
               {invoices.map((invoice) => (
                 <option key={invoice.id} value={String(invoice.id)}>
-                  {invoice.invoiceNo} — {invoice.customer} ({formatCurrency(invoice.amount)})
+                  {invoice.invoiceNo} — {invoice.customer} ({formatCurrency(invoice.amount)} · {invoice.status})
                 </option>
               ))}
             </select>
+            <p className="mt-1.5 text-xs text-muted">
+              Partial payments mark the invoice Partially Paid until the full balance is received.
+            </p>
           </div>
 
           <div>

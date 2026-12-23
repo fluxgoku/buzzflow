@@ -39,7 +39,9 @@ export function InvoicesView() {
 
   const statusTone = (status: InvoiceStatus) => {
     if (status === "Paid") return "success";
+    if (status === "Partially Paid") return "info";
     if (status === "Overdue") return "danger";
+    if (status === "Draft") return "neutral";
     return "warning";
   };
 
@@ -255,7 +257,9 @@ export function InvoicesView() {
               }
               className="w-full rounded-xl border border-border bg-surface px-4 py-3 text-sm text-foreground outline-none transition focus:border-accent"
             >
+              <option value="Draft">Draft</option>
               <option value="Pending">Pending</option>
+              <option value="Partially Paid">Partially Paid</option>
               <option value="Paid">Paid</option>
               <option value="Overdue">Overdue</option>
             </select>

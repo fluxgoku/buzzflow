@@ -1,6 +1,11 @@
 import type { EntityId, Timestamps } from "./common";
 
-export type InvoiceStatus = "Paid" | "Pending" | "Overdue";
+export type InvoiceStatus =
+  | "Draft"
+  | "Pending"
+  | "Partially Paid"
+  | "Paid"
+  | "Overdue";
 
 export interface Invoice extends Timestamps {
   id: EntityId;

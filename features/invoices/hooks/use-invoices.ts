@@ -34,11 +34,12 @@ export function useInvoices() {
   }, [invoices, search]);
 
   const totals = useMemo(() => {
-    const totalAmount = invoices.reduce((sum, inv) => sum + inv.amount, 0);
-    const paidAmount = invoices
+    const active = invoices.filter((inv) => inv.status !== "Draft");
+    const totalAmount = active.reduce((sum, inv) => sum + inv.amount, 0);
+    const paidAmount = active
       .filter((inv) => inv.status === "Paid")
       .reduce((sum, inv) => sum + inv.amount, 0);
-    const unpaidAmount = invoices
+    const unpaidAmount = active
       .filter((inv) => inv.status !== "Paid")
       .reduce((sum, inv) => sum + inv.amount, 0);
 
