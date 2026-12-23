@@ -1,26 +1,132 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+:root,
+html[data-theme="light"] {
+  color-scheme: light;
+  --background: #f7f8fc;
+  --foreground: #202438;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-muted: #f3f4f9;
+  --surface-subtle: #fafaff;
+  --border: #eceef3;
+  --border-strong: #d8dce8;
+  --muted: #64748b;
+  --muted-subtle: #94a3b8;
+  --accent: #6658e8;
+  --accent-hover: #5749d5;
+  --accent-soft: #f2f0ff;
+  --accent-soft-border: #e5e1ff;
+  --accent-foreground: #ffffff;
+  --ring: #6658e8;
+  --overlay: rgba(15, 23, 42, 0.45);
+  --success-bg: #ecfdf5;
+  --success-fg: #059669;
+  --success-border: #a7f3d0;
+  --warning-bg: #fff7ed;
+  --warning-fg: #d97706;
+  --warning-border: #fed7aa;
+  --danger-bg: #fef2f2;
+  --danger-fg: #e11d48;
+  --danger-border: #fecdd3;
+  --info-bg: #eff6ff;
+  --info-fg: #2563eb;
+  --info-border: #bfdbfe;
+  --chart-bar: #7669eb;
+  --chart-bar-hover: #5749d5;
+  --chart-grid: #eceef3;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #080b16;
+  --foreground: #f1f5f9;
+  --surface: #111729;
+  --surface-elevated: #151d30;
+  --surface-muted: #0c1222;
+  --surface-subtle: #0e1424;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --muted: #94a3b8;
+  --muted-subtle: #64748b;
+  --accent: #7c6ff5;
+  --accent-hover: #6c5ce7;
+  --accent-soft: rgba(124, 111, 245, 0.16);
+  --accent-soft-border: rgba(124, 111, 245, 0.3);
+  --accent-foreground: #ffffff;
+  --ring: #8b80f9;
+  --overlay: rgba(2, 6, 23, 0.78);
+  --success-bg: rgba(16, 185, 129, 0.14);
+  --success-fg: #6ee7b7;
+  --success-border: rgba(52, 211, 153, 0.25);
+  --warning-bg: rgba(245, 158, 11, 0.14);
+  --warning-fg: #fdba74;
+  --warning-border: rgba(251, 146, 60, 0.25);
+  --danger-bg: rgba(244, 63, 94, 0.14);
+  --danger-fg: #fda4af;
+  --danger-border: rgba(251, 113, 133, 0.25);
+  --info-bg: rgba(34, 211, 238, 0.12);
+  --info-fg: #67e8f9;
+  --info-border: rgba(34, 211, 238, 0.25);
+  --chart-bar: #7c6ff5;
+  --chart-bar-hover: #968bf9;
+  --chart-grid: rgba(255, 255, 255, 0.08);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-muted: var(--muted);
+  --color-muted-subtle: var(--muted-subtle);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-border: var(--accent-soft-border);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+  --color-success-bg: var(--success-bg);
+  --color-success-fg: var(--success-fg);
+  --color-success-border: var(--success-border);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-fg: var(--warning-fg);
+  --color-warning-border: var(--warning-border);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-fg: var(--danger-fg);
+  --color-danger-border: var(--danger-border);
+  --color-info-bg: var(--info-bg);
+  --color-info-fg: var(--info-fg);
+  --color-info-border: var(--info-border);
+  --color-chart-bar: var(--chart-bar);
+  --color-chart-bar-hover: var(--chart-bar-hover);
+  --color-chart-grid: var(--chart-grid);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html,
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+html[data-theme="light"] body {
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+html[data-theme="dark"] body {
+  background-color: var(--background);
+  color: var(--foreground);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  transition: background-color 150ms ease, color 150ms ease;
 }
