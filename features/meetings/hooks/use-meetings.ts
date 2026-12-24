@@ -2,7 +2,20 @@
 
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { useBuzzFlowData } from "@/components/providers/buzzflow-data-provider";
-import type { EntityId, Meeting, MeetingPlatform, MeetingStatus } from "../types";
+import { useToast } from "@/components/shared/toast-provider";
+import {
+  isEndTimeAfterStartTime,
+  isValidIsoCalendarDate,
+} from "@/lib/business-rules";
+import type {
+  EntityId,
+  Meeting,
+  MeetingPlatform,
+  MeetingStatus,
+  MeetingType,
+} from "../types";
+
+export type MeetingSort = "date-asc" | "date-desc" | "title";
 
 const noopSubscribe = () => () => {};
 const getClientMinute = () => Math.floor(Date.now() / 60000);
@@ -40,12 +53,15 @@ export const MEETING_PLATFORMS: {
 
 export const EMPTY_MEETING_FORM = {
   title: "",
+  description: "",
   customerId: "",
   customer: "",
   date: "",
   time: "",
+  endTime: "",
   location: "",
   platform: "Google Meet" as MeetingPlatform,
+  meetingType: "Client Call" as MeetingType,
   meetingLink: "",
   status: "Upcoming" as MeetingStatus,
 };
@@ -53,9 +69,12 @@ export const EMPTY_MEETING_FORM = {
 export function useMeetings() {
   const { customers, meetings, addMeeting, updateMeeting, deleteMeeting } =
     useBuzzFlowData();
+  const { showToast } = useToast();
 
   const [search, setSearch] = useState("");
-  const [activeFilter, setActiveFilter] = useState("All");
+  const [activeFilter, setActiveFilter] = useState<"All" | MeetingStatus>("All");
+  const [typeFilter, setTypeFilter] = useState<"All" | MeetingType>("All");
+  const [sortBy, setSortBy] = useState<MeetingSort>("date-asc");
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<EntityId | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Meeting | null>(null);
@@ -70,17 +89,28 @@ export function useMeetings() {
   const currentTime = currentMinute === null ? null : currentMinute * 60000;
 
   const filteredMeetings = useMemo(() => {
-    const query = search.toLowerCase();
-    return meetings.filter((meeting) => {
+    const query = search.trim().toLowerCase();
+    const list = meetings.filter((meeting) => {
       const matchesSearch =
-        `${meeting.title} ${meeting.customer} ${meeting.location} ${meeting.platform}`
+        query === "" ||
+        `${meeting.title} ${meeting.description ?? ""} ${meeting.customer} ${meeting.location} ${meeting.platform} ${meeting.meetingType ?? ""}`
           .toLowerCase()
           .includes(query);
-      const matchesFilter =
+      const matchesStatus =
         activeFilter === "All" || meeting.status === activeFilter;
-      return matchesSearch && matchesFilter;
+      const matchesType =
+        typeFilter === "All" || (meeting.meetingType ?? "Other") === typeFilter;
+      return matchesSearch && matchesStatus && matchesType;
     });
-  }, [meetings, search, activeFilter]);
+
+    return [...list].sort((a, b) => {
+      if (sortBy === "title") return a.title.localeCompare(b.title);
+      if (sortBy === "date-desc") {
+        return `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`);
+      }
+      return `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`);
+    });
+  }, [meetings, search, activeFilter, typeFilter, sortBy]);
 
   const counts = useMemo(
     () => ({
@@ -120,12 +150,15 @@ export function useMeetings() {
       customers.find((c) => c.name === meeting.customer);
     setForm({
       title: meeting.title,
+      description: meeting.description ?? "",
       customerId: matched ? String(matched.id) : "",
       customer: meeting.customer,
       date: meeting.date,
       time: meeting.time,
+      endTime: meeting.endTime ?? "",
       location: meeting.location,
       platform: meeting.platform,
+      meetingType: meeting.meetingType ?? "Client Call",
       meetingLink: meeting.meetingLink,
       status: meeting.status,
     });
@@ -144,28 +177,53 @@ export function useMeetings() {
   const submitForm = (): boolean => {
     setFormError(null);
 
-    if (form.meetingLink && !/^https?:\/\//i.test(form.meetingLink)) {
-      setFormError("Please enter a valid meeting URL starting with https://");
+    if (!form.title.trim()) {
+      setFormError("Meeting title is required.");
+      return false;
+    }
+    if (!form.customer.trim()) {
+      setFormError("Participant name is required.");
+      return false;
+    }
+    if (!isValidIsoCalendarDate(form.date)) {
+      setFormError("Please enter a valid meeting date.");
+      return false;
+    }
+    if (!form.time || !form.endTime) {
+      setFormError("Both start time and end time are required.");
+      return false;
+    }
+    if (!isEndTimeAfterStartTime(form.time, form.endTime)) {
+      setFormError("End time must be after start time.");
+      return false;
+    }
+    if (form.meetingLink && !/^https?:\/\//i.test(form.meetingLink.trim())) {
+      setFormError("Please enter a valid meeting URL starting with http:// or https://");
       return false;
     }
 
     const matched = customers.find((c) => String(c.id) === form.customerId);
     const payload = {
-      title: form.title,
+      title: form.title.trim(),
+      description: form.description.trim(),
       customerId: matched?.id,
-      customer: matched ? matched.name : form.customer,
+      customer: matched ? matched.name : form.customer.trim(),
       date: form.date,
       time: form.time,
-      location: form.location,
+      endTime: form.endTime,
+      location: form.location.trim(),
       platform: form.platform,
-      meetingLink: form.meetingLink,
+      meetingType: form.meetingType,
+      meetingLink: form.meetingLink.trim(),
       status: form.status,
     };
 
     if (editingId !== null) {
       updateMeeting(editingId, payload);
+      showToast(`Meeting "${payload.title}" updated.`, "success");
     } else {
       addMeeting(payload);
+      showToast(`Meeting "${payload.title}" scheduled.`, "success");
     }
 
     setShowForm(false);
@@ -187,8 +245,18 @@ export function useMeetings() {
     } else if (meeting.platform !== "In Person") {
       openPlatform(meeting.platform);
     } else {
-      setFormError("This is an in-person meeting.");
+      showToast(
+        `"${meeting.title}" is an in-person meeting${meeting.location ? ` at ${meeting.location}` : ""}.`,
+        "info"
+      );
     }
+  };
+
+  const confirmDelete = () => {
+    if (!deleteTarget) return;
+    deleteMeeting(deleteTarget.id);
+    showToast(`Meeting "${deleteTarget.title}" deleted.`, "success");
+    setDeleteTarget(null);
   };
 
   return {
@@ -197,10 +265,15 @@ export function useMeetings() {
     filteredMeetings,
     counts,
     nextMeeting,
+    currentTime,
     search,
     setSearch,
     activeFilter,
     setActiveFilter,
+    typeFilter,
+    setTypeFilter,
+    sortBy,
+    setSortBy,
     showForm,
     setShowForm,
     editingId,
@@ -215,8 +288,6 @@ export function useMeetings() {
     joinMeeting,
     deleteTarget,
     setDeleteTarget,
-    confirmDelete: () => {
-      if (deleteTarget) deleteMeeting(deleteTarget.id);
-    },
+    confirmDelete,
   };
 }

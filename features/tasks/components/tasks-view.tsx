@@ -1,13 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Modal } from "@/components/shared/modal";
 import { PageHeader } from "@/components/shared/page-header";
+import { SearchFilterBar } from "@/components/shared/search-filter-bar";
 import { StatCard } from "@/components/shared/stat-card";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { cn } from "@/lib/formatters";
-import { TASK_COLUMNS, useTasks } from "../hooks/use-tasks";
+import { TASK_COLUMNS, useTasks, type TaskSort } from "../hooks/use-tasks";
 import type { TaskPriority, TaskSource, TaskStatus } from "../types";
 
 export function TasksView() {
@@ -20,18 +22,23 @@ export function TasksView() {
     completionRate,
     search,
     setSearch,
+    statusFilter,
+    setStatusFilter,
     priorityFilter,
     setPriorityFilter,
+    sortBy,
+    setSortBy,
     showForm,
     setShowForm,
     editingId,
     form,
     setForm,
+    formError,
     openAddForm,
     openEditForm,
     selectCustomer,
     submitForm,
-    updateTaskStatus,
+    moveTaskStatus,
     getDeadline,
     deleteTarget,
     setDeleteTarget,
@@ -56,12 +63,15 @@ export function TasksView() {
     }
   };
 
+  const visibleColumns =
+    statusFilter === "All" ? TASK_COLUMNS : [statusFilter];
+
   return (
     <div className="mx-auto max-w-[1500px] p-5 md:p-9">
       <PageHeader
         eyebrow="BuzzFlow Productivity"
         title="Tasks"
-        subtitle="Organize your work. Prioritize what matters. Get things done."
+        subtitle="Track priorities, mark tasks complete, and monitor overdue work across your board."
         action={
           <button
             type="button"
@@ -74,7 +84,7 @@ export function TasksView() {
       />
 
       {/* Overview */}
-      <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Total Tasks"
           value={tasks.length}
@@ -110,55 +120,42 @@ export function TasksView() {
         </div>
       </section>
 
-      {/* Productivity banner */}
-      <section className="mb-8 rounded-2xl border border-accent-soft-border bg-accent-soft p-6">
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-accent">
-              Your productivity space
-            </p>
-            <h2 className="mt-1.5 text-xl font-bold">Make today count.</h2>
-            <p className="mt-1 text-sm text-muted">
-              {overdue > 0
-                ? `You have ${overdue} overdue task${overdue > 1 ? "s" : ""} that need attention.`
-                : "Stay focused and keep moving forward."}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setPriorityFilter("Urgent")}
-            className="self-start rounded-xl border border-accent-soft-border bg-surface px-5 py-2.5 text-sm font-semibold text-accent transition hover:border-accent/50 md:self-auto"
-          >
-            View urgent tasks →
-          </button>
-        </div>
-      </section>
-
       {/* Filters */}
-      <section className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-center">
+      <section className="mb-6 flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-5 lg:flex-row lg:items-center">
         <div>
-          <h2 className="text-xl font-bold">Your Workspace</h2>
+          <h2 className="text-lg font-bold">Task Board</h2>
           <p className="mt-0.5 text-xs text-muted">
-            Track and manage every assignment.
+            Showing {filteredTasks.length} of {tasks.length} tasks
           </p>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <input
-            type="text"
-            aria-label="Search tasks"
-            placeholder="Search tasks..."
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-foreground outline-none transition placeholder:text-muted-subtle focus:border-accent"
-          />
+        <SearchFilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search tasks..."
+          searchAriaLabel="Search tasks"
+        >
+          <select
+            aria-label="Filter tasks by status"
+            value={statusFilter}
+            onChange={(event) =>
+              setStatusFilter(event.target.value as "All" | TaskStatus)
+            }
+            className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-foreground outline-none focus:border-accent"
+          >
+            <option value="All">All Statuses</option>
+            <option value="To Do">To Do</option>
+            <option value="In Progress">In Progress</option>
+            <option value="Completed">Completed</option>
+          </select>
 
           <select
             aria-label="Filter tasks by priority"
             value={priorityFilter}
-            onChange={(event) => setPriorityFilter(event.target.value)}
-            className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-foreground outline-none transition focus:border-accent"
+            onChange={(event) =>
+              setPriorityFilter(event.target.value as "All" | TaskPriority)
+            }
+            className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-foreground outline-none focus:border-accent"
           >
             <option value="All">All Priorities</option>
             <option value="Urgent">Urgent</option>
@@ -166,12 +163,28 @@ export function TasksView() {
             <option value="Medium">Medium</option>
             <option value="Low">Low</option>
           </select>
-        </div>
+
+          <select
+            aria-label="Sort tasks"
+            value={sortBy}
+            onChange={(event) => setSortBy(event.target.value as TaskSort)}
+            className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-foreground outline-none focus:border-accent"
+          >
+            <option value="due-asc">Due Soonest</option>
+            <option value="due-desc">Due Latest</option>
+            <option value="priority">Highest Priority</option>
+          </select>
+        </SearchFilterBar>
       </section>
 
       {/* Kanban Board */}
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        {TASK_COLUMNS.map((column) => {
+      <section
+        className={cn(
+          "grid grid-cols-1 gap-5",
+          visibleColumns.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-1"
+        )}
+      >
+        {visibleColumns.map((column) => {
           const columnTasks = filteredTasks.filter((task) => task.status === column);
           const dotColor =
             column === "To Do"
@@ -207,12 +220,17 @@ export function TasksView() {
               <div className="space-y-3">
                 {columnTasks.map((task) => {
                   const deadline = getDeadline(task);
+                  const isCompleted = task.status === "Completed";
+
                   return (
                     <div
                       key={task.id}
-                      className="rounded-2xl border border-border bg-surface p-4 transition hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-sm"
+                      className={cn(
+                        "rounded-2xl border border-border bg-surface p-4 transition hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-sm",
+                        isCompleted && "opacity-75"
+                      )}
                     >
-                      <div className="mb-3.5 flex items-center justify-between gap-2">
+                      <div className="mb-3 flex items-center justify-between gap-2">
                         <StatusBadge
                           label={task.priority}
                           tone={priorityTone(task.priority)}
@@ -227,17 +245,46 @@ export function TasksView() {
                         />
                       </div>
 
-                      <h4 className="text-sm font-bold leading-snug">{task.title}</h4>
-                      <p className="mt-1.5 text-xs leading-relaxed text-muted">
-                        {task.description || "No description added."}
-                      </p>
+                      <div className="flex items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={isCompleted}
+                          aria-label={`Mark "${task.title}" ${isCompleted ? "incomplete" : "complete"}`}
+                          onChange={() =>
+                            moveTaskStatus(task.id, isCompleted ? "To Do" : "Completed")
+                          }
+                          className="mt-1 h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
+                        />
+                        <div className="min-w-0">
+                          <h4
+                            className={cn(
+                              "text-sm font-bold leading-snug",
+                              isCompleted && "text-muted line-through"
+                            )}
+                          >
+                            {task.title}
+                          </h4>
+                          <p className="mt-1 text-xs leading-relaxed text-muted">
+                            {task.description || "No description added."}
+                          </p>
+                        </div>
+                      </div>
 
                       <div className="mt-4 space-y-2 border-t border-border/70 pt-3.5 text-xs">
                         <div className="flex items-center justify-between">
                           <span className="text-muted">Customer</span>
-                          <span className="font-medium">
-                            {task.customer || "Not assigned"}
-                          </span>
+                          {task.customerId !== undefined ? (
+                            <Link
+                              href={`/customers/${task.customerId}`}
+                              className="font-medium text-accent hover:underline"
+                            >
+                              {task.customer}
+                            </Link>
+                          ) : (
+                            <span className="font-medium">
+                              {task.customer || "Not assigned"}
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center justify-between">
                           <span className="text-muted">Assignee</span>
@@ -249,7 +296,8 @@ export function TasksView() {
                             className={cn(
                               "font-medium",
                               deadline === "Overdue" && "font-semibold text-danger-fg",
-                              deadline === "Due today" && "font-semibold text-warning-fg"
+                              deadline === "Due today" && "font-semibold text-warning-fg",
+                              deadline === "Completed" && "text-success-fg"
                             )}
                           >
                             {deadline}
@@ -270,7 +318,7 @@ export function TasksView() {
                           <button
                             type="button"
                             onClick={() =>
-                              updateTaskStatus(
+                              moveTaskStatus(
                                 task.id,
                                 column === "To Do" ? "In Progress" : "Completed"
                               )
@@ -282,7 +330,7 @@ export function TasksView() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => updateTaskStatus(task.id, "To Do")}
+                            onClick={() => moveTaskStatus(task.id, "To Do")}
                             className="flex-1 rounded-lg bg-info-bg py-2 text-[11px] font-semibold text-info-fg transition hover:opacity-90"
                           >
                             Reopen ↺
@@ -303,7 +351,7 @@ export function TasksView() {
                 })}
 
                 {columnTasks.length === 0 && (
-                  <EmptyState message="No tasks here yet." bordered />
+                  <EmptyState message="No tasks match here." bordered />
                 )}
               </div>
             </div>
@@ -316,12 +364,21 @@ export function TasksView() {
         onClose={() => setShowForm(false)}
         eyebrow="BuzzFlow Productivity"
         title={editingId !== null ? "Edit Task" : "Create Task"}
-        subtitle="Add the details of your assignment."
-        maxWidthClassName="max-w-[600px]"
+        subtitle="Add task details, priority, deadline, and optional linked customer."
+        maxWidthClassName="max-w-xl"
       >
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-danger-border bg-danger-bg px-4 py-3 text-xs font-medium text-danger-fg"
+            >
+              {formError}
+            </div>
+          )}
+
           <div>
-            <label htmlFor="task-title" className="mb-2 block text-xs font-semibold">
+            <label htmlFor="task-title" className="mb-1.5 block text-xs font-semibold">
               Task Title
             </label>
             <input
@@ -330,12 +387,12 @@ export function TasksView() {
               value={form.title}
               onChange={(event) => setForm({ ...form, title: event.target.value })}
               placeholder="What needs to be done?"
-              className="w-full rounded-xl border border-border bg-surface-muted/40 p-3.5 text-sm text-foreground outline-none transition placeholder:text-muted-subtle focus:border-accent"
+              className="w-full rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none placeholder:text-muted-subtle focus:border-accent"
             />
           </div>
 
           <div>
-            <label htmlFor="task-description" className="mb-2 block text-xs font-semibold">
+            <label htmlFor="task-description" className="mb-1.5 block text-xs font-semibold">
               Description
             </label>
             <textarea
@@ -344,20 +401,20 @@ export function TasksView() {
               value={form.description}
               onChange={(event) => setForm({ ...form, description: event.target.value })}
               placeholder="Add more details about this task..."
-              className="w-full resize-none rounded-xl border border-border bg-surface-muted/40 p-3.5 text-sm text-foreground outline-none transition placeholder:text-muted-subtle focus:border-accent"
+              className="w-full resize-none rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none placeholder:text-muted-subtle focus:border-accent"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="task-customer" className="mb-2 block text-xs font-semibold">
-                Customer
+              <label htmlFor="task-customer" className="mb-1.5 block text-xs font-semibold">
+                Related Customer
               </label>
               <select
                 id="task-customer"
                 value={form.customerId}
                 onChange={(event) => selectCustomer(event.target.value)}
-                className="w-full rounded-xl border border-border bg-surface p-3.5 text-sm text-foreground outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-border bg-surface p-3 text-sm text-foreground outline-none focus:border-accent"
               >
                 <option value="">Unassigned</option>
                 {customers.map((customer) => (
@@ -369,22 +426,22 @@ export function TasksView() {
             </div>
 
             <div>
-              <label htmlFor="task-assignee" className="mb-2 block text-xs font-semibold">
-                Assignee
+              <label htmlFor="task-assignee" className="mb-1.5 block text-xs font-semibold">
+                Owner Label
               </label>
               <input
                 id="task-assignee"
                 value={form.assignee}
                 onChange={(event) => setForm({ ...form, assignee: event.target.value })}
-                placeholder="Who is responsible?"
-                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3.5 text-sm text-foreground outline-none transition placeholder:text-muted-subtle focus:border-accent"
+                placeholder="You"
+                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none focus:border-accent"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="task-due-date" className="mb-2 block text-xs font-semibold">
+              <label htmlFor="task-due-date" className="mb-1.5 block text-xs font-semibold">
                 Due Date
               </label>
               <input
@@ -392,12 +449,12 @@ export function TasksView() {
                 type="date"
                 value={form.dueDate}
                 onChange={(event) => setForm({ ...form, dueDate: event.target.value })}
-                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3.5 text-sm text-foreground outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none focus:border-accent"
               />
             </div>
 
             <div>
-              <label htmlFor="task-priority" className="mb-2 block text-xs font-semibold">
+              <label htmlFor="task-priority" className="mb-1.5 block text-xs font-semibold">
                 Priority
               </label>
               <select
@@ -406,7 +463,7 @@ export function TasksView() {
                 onChange={(event) =>
                   setForm({ ...form, priority: event.target.value as TaskPriority })
                 }
-                className="w-full rounded-xl border border-border bg-surface p-3.5 text-sm text-foreground outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-border bg-surface p-3 text-sm text-foreground outline-none focus:border-accent"
               >
                 <option value="Low">Low</option>
                 <option value="Medium">Medium</option>
@@ -418,7 +475,7 @@ export function TasksView() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="task-status" className="mb-2 block text-xs font-semibold">
+              <label htmlFor="task-status" className="mb-1.5 block text-xs font-semibold">
                 Status
               </label>
               <select
@@ -427,7 +484,7 @@ export function TasksView() {
                 onChange={(event) =>
                   setForm({ ...form, status: event.target.value as TaskStatus })
                 }
-                className="w-full rounded-xl border border-border bg-surface p-3.5 text-sm text-foreground outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-border bg-surface p-3 text-sm text-foreground outline-none focus:border-accent"
               >
                 <option value="To Do">To Do</option>
                 <option value="In Progress">In Progress</option>
@@ -436,7 +493,7 @@ export function TasksView() {
             </div>
 
             <div>
-              <label htmlFor="task-source" className="mb-2 block text-xs font-semibold">
+              <label htmlFor="task-source" className="mb-1.5 block text-xs font-semibold">
                 Task Source
               </label>
               <select
@@ -445,7 +502,7 @@ export function TasksView() {
                 onChange={(event) =>
                   setForm({ ...form, source: event.target.value as TaskSource })
                 }
-                className="w-full rounded-xl border border-border bg-surface p-3.5 text-sm text-foreground outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-border bg-surface p-3 text-sm text-foreground outline-none focus:border-accent"
               >
                 <option value="Manual">Manual</option>
                 <option value="Automated">Automated</option>
@@ -453,7 +510,7 @@ export function TasksView() {
             </div>
           </div>
 
-          <div className="flex gap-3 pt-4">
+          <div className="flex gap-3 pt-2">
             <button
               type="button"
               onClick={() => setShowForm(false)}
@@ -475,9 +532,7 @@ export function TasksView() {
         open={deleteTarget !== null}
         title="Delete task?"
         message={
-          deleteTarget
-            ? `Delete "${deleteTarget.title}" permanently?`
-            : ""
+          deleteTarget ? `Delete "${deleteTarget.title}" permanently?` : ""
         }
         onConfirm={confirmDelete}
         onCancel={() => setDeleteTarget(null)}

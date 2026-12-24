@@ -11,10 +11,15 @@ export type AutomationCategoryFilter = "All" | AutomationCategory;
 export type AutomationTab =
   | "Overview"
   | "My Automations"
+  | "Templates"
+  | "Approvals"
   | "Settings"
   | "Activity";
 
-export type AutomationActivityStatus = "Success" | "Pending";
+export type AutomationActivityStatus = "Success" | "Pending" | "Skipped";
+export type AutomationActivityFilter = "All" | AutomationActivityStatus;
+
+export type ReminderTone = "Friendly" | "Professional" | "Firm";
 
 export interface Automation {
   id: number;
@@ -27,6 +32,10 @@ export interface Automation {
   executions: number;
   lastRun: string;
   trigger: string;
+  condition?: string;
+  action?: string;
+  isCustom?: boolean;
+  minutesSavedPerRun?: number;
 }
 
 export interface AutomationActivity {
@@ -36,6 +45,7 @@ export interface AutomationActivity {
   time: string;
   status: AutomationActivityStatus;
   icon: string;
+  isLive?: boolean;
 }
 
 export interface AutomationSettings {
@@ -43,4 +53,43 @@ export interface AutomationSettings {
   failureAlerts: boolean;
   weeklySummary: boolean;
   executionNotifications: boolean;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+  reminderTone: ReminderTone;
+}
+
+export interface AutomationTemplatePack {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  badge: string;
+  automationIds: number[];
+  estimatedMinutesPerWeek: number;
+}
+
+export interface AutomationApprovalItem {
+  id: string;
+  title: string;
+  automationName: string;
+  category: AutomationCategory;
+  detail: string;
+  previewMessage: string;
+  suggestedTaskTitle: string;
+  customerName: string;
+  icon: string;
+}
+
+export interface RecipeDraft {
+  name: string;
+  category: AutomationCategory;
+  trigger: string;
+  condition: string;
+  action: string;
+}
+
+export interface AutomationLiveImpact {
+  count: number;
+  summary: string;
 }

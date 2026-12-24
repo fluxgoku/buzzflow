@@ -1,14 +1,20 @@
 "use client";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { DataTable } from "@/components/shared/data-table";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Modal } from "@/components/shared/modal";
 import { PageHeader } from "@/components/shared/page-header";
+import { SearchFilterBar } from "@/components/shared/search-filter-bar";
 import { StatCard } from "@/components/shared/stat-card";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { cn, formatDate } from "@/lib/formatters";
-import { MEETING_PLATFORMS, useMeetings } from "../hooks/use-meetings";
-import type { MeetingPlatform, MeetingStatus } from "../types";
+import {
+  MEETING_PLATFORMS,
+  useMeetings,
+  type MeetingSort,
+} from "../hooks/use-meetings";
+import type { MeetingPlatform, MeetingStatus, MeetingType } from "../types";
 
 export function MeetingsView() {
   const {
@@ -17,10 +23,15 @@ export function MeetingsView() {
     filteredMeetings,
     counts,
     nextMeeting,
+    currentTime,
     search,
     setSearch,
     activeFilter,
     setActiveFilter,
+    typeFilter,
+    setTypeFilter,
+    sortBy,
+    setSortBy,
     showForm,
     setShowForm,
     editingId,
@@ -54,7 +65,7 @@ export function MeetingsView() {
       <PageHeader
         eyebrow="BuzzFlow Connect"
         title="Meetings"
-        subtitle="Your workspace for scheduling, connecting and collaborating."
+        subtitle="Schedule, track, and review business meetings with validated time ranges."
         action={
           <button
             type="button"
@@ -72,7 +83,7 @@ export function MeetingsView() {
           <div>
             <h2 className="text-lg font-bold">Quick Connect</h2>
             <p className="mt-0.5 text-xs text-muted">
-              Launch your favourite meeting platform
+              Open your preferred meeting platform in a new tab
             </p>
           </div>
           <span className="text-[10px] font-medium uppercase tracking-widest text-muted-subtle">
@@ -105,9 +116,6 @@ export function MeetingsView() {
                   ↗
                 </span>
               </div>
-              <p className="mt-4 text-[10px] font-bold uppercase tracking-widest text-accent">
-                Launch platform →
-              </p>
             </button>
           ))}
         </div>
@@ -130,9 +138,10 @@ export function MeetingsView() {
                 <p className="mt-1.5 text-sm text-muted">
                   With {nextMeeting.customer} · {formatDate(nextMeeting.date)} ·{" "}
                   {nextMeeting.time}
+                  {nextMeeting.endTime ? `–${nextMeeting.endTime}` : ""}
                 </p>
                 <p className="mt-1 text-xs font-medium text-accent">
-                  {nextMeeting.platform}
+                  {nextMeeting.meetingType ?? "Meeting"} · {nextMeeting.platform}
                 </p>
               </>
             ) : (
@@ -151,7 +160,9 @@ export function MeetingsView() {
               onClick={() => joinMeeting(nextMeeting)}
               className="shrink-0 self-start rounded-xl bg-accent px-6 py-3.5 text-sm font-semibold text-accent-foreground transition hover:bg-accent-hover md:self-auto"
             >
-              ↗ Join / Open Meeting
+              {nextMeeting.platform === "In Person"
+                ? "View Location Info"
+                : "↗ Join / Open Meeting"}
             </button>
           )}
         </div>
@@ -179,80 +190,112 @@ export function MeetingsView() {
         />
       </section>
 
-      {/* Table */}
-      <section className="overflow-hidden rounded-2xl border border-border bg-surface">
-        <div className="border-b border-border p-5 md:p-6">
-          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-            <div>
-              <h2 className="text-lg font-bold">Meeting Schedule</h2>
-              <p className="mt-1 text-xs text-muted">
-                Manage your meetings and access your meeting rooms.
-              </p>
-            </div>
+      <DataTable
+        title="Meeting Schedule"
+        subtitle="Manage your meetings, types, and validated start/end times."
+        toolbar={
+          <SearchFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search meetings..."
+            searchAriaLabel="Search meetings"
+          >
+            <select
+              aria-label="Filter meetings by status"
+              value={activeFilter}
+              onChange={(event) =>
+                setActiveFilter(event.target.value as "All" | MeetingStatus)
+              }
+              className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-foreground outline-none focus:border-accent"
+            >
+              <option value="All">All Statuses</option>
+              <option value="Upcoming">Upcoming</option>
+              <option value="Completed">Completed</option>
+              <option value="Cancelled">Cancelled</option>
+            </select>
 
-            <input
-              type="text"
-              aria-label="Search meetings"
-              placeholder="Search meetings..."
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="w-full rounded-xl border border-border bg-surface px-4 py-3 text-sm text-foreground outline-none transition placeholder:text-muted-subtle focus:border-accent lg:w-72"
-            />
-          </div>
+            <select
+              aria-label="Filter meetings by type"
+              value={typeFilter}
+              onChange={(event) =>
+                setTypeFilter(event.target.value as "All" | MeetingType)
+              }
+              className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-foreground outline-none focus:border-accent"
+            >
+              <option value="All">All Types</option>
+              <option value="Client Call">Client Call</option>
+              <option value="Review">Review</option>
+              <option value="Onboarding">Onboarding</option>
+              <option value="Strategy">Strategy</option>
+              <option value="Other">Other</option>
+            </select>
 
-          <div className="mt-5 flex flex-wrap gap-2">
-            {["All", "Upcoming", "Completed", "Cancelled"].map((filter) => (
-              <button
-                key={filter}
-                type="button"
-                onClick={() => setActiveFilter(filter)}
-                className={cn(
-                  "rounded-lg border px-4 py-2 text-xs font-semibold transition",
-                  activeFilter === filter
-                    ? "border-accent-soft-border bg-accent-soft text-accent"
-                    : "border-border bg-surface-subtle text-muted hover:text-foreground"
-                )}
-              >
-                {filter}
-              </button>
-            ))}
-          </div>
-        </div>
+            <select
+              aria-label="Sort meetings"
+              value={sortBy}
+              onChange={(event) => setSortBy(event.target.value as MeetingSort)}
+              className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-foreground outline-none focus:border-accent"
+            >
+              <option value="date-asc">Date (Earliest)</option>
+              <option value="date-desc">Date (Latest)</option>
+              <option value="title">Title (A–Z)</option>
+            </select>
+          </SearchFilterBar>
+        }
+        footer={`Showing ${filteredMeetings.length} of ${meetings.length} meetings`}
+      >
+        <table className="w-full min-w-[980px] text-left">
+          <thead className="bg-surface-subtle">
+            <tr className="border-b border-border text-[11px] uppercase tracking-wider text-muted">
+              <th className="px-6 py-4 font-semibold">Meeting</th>
+              <th className="px-6 py-4 font-semibold">Participant</th>
+              <th className="px-6 py-4 font-semibold">Date &amp; Time</th>
+              <th className="px-6 py-4 font-semibold">Type / Platform</th>
+              <th className="px-6 py-4 font-semibold">Status</th>
+              <th className="px-6 py-4 font-semibold">Actions</th>
+            </tr>
+          </thead>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[960px] text-left">
-            <thead className="bg-surface-subtle">
-              <tr className="text-[11px] uppercase tracking-wider text-muted">
-                <th className="px-6 py-4 font-semibold">Meeting</th>
-                <th className="px-6 py-4 font-semibold">Participant</th>
-                <th className="px-6 py-4 font-semibold">Date & Time</th>
-                <th className="px-6 py-4 font-semibold">Platform</th>
-                <th className="px-6 py-4 font-semibold">Status</th>
-                <th className="px-6 py-4 font-semibold">Actions</th>
-              </tr>
-            </thead>
+          <tbody>
+            {filteredMeetings.map((meeting) => {
+              const isPast =
+                currentTime !== null &&
+                new Date(`${meeting.date}T${meeting.time}`).getTime() < currentTime;
 
-            <tbody>
-              {filteredMeetings.map((meeting) => (
+              return (
                 <tr
                   key={meeting.id}
-                  className="border-t border-border/60 transition hover:bg-surface-muted/60"
+                  className="border-b border-border/60 transition last:border-b-0 hover:bg-surface-muted/60"
                 >
                   <td className="px-6 py-5">
                     <p className="text-sm font-semibold">{meeting.title}</p>
-                    <p className="mt-0.5 text-[11px] text-muted-subtle">
-                      ID: BF-{meeting.id.toString().slice(-5)}
-                    </p>
+                    {meeting.description && (
+                      <p className="mt-0.5 max-w-[260px] truncate text-xs text-muted">
+                        {meeting.description}
+                      </p>
+                    )}
                   </td>
                   <td className="px-6 py-5 text-sm text-muted">{meeting.customer}</td>
                   <td className="px-6 py-5">
-                    <p className="text-sm font-medium">{formatDate(meeting.date)}</p>
-                    <p className="mt-0.5 text-xs text-muted">{meeting.time}</p>
+                    <p className="flex items-center gap-2 text-sm font-medium">
+                      <span>{formatDate(meeting.date)}</span>
+                      {isPast && meeting.status === "Upcoming" && (
+                        <span className="rounded bg-warning-bg px-1.5 py-0.5 text-[10px] font-semibold text-warning-fg">
+                          Past
+                        </span>
+                      )}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted">
+                      {meeting.time}
+                      {meeting.endTime ? ` – ${meeting.endTime}` : ""}
+                    </p>
                   </td>
                   <td className="px-6 py-5">
-                    <p className="text-xs font-semibold text-accent">{meeting.platform}</p>
+                    <p className="text-xs font-semibold text-accent">
+                      {meeting.meetingType ?? "Client Call"}
+                    </p>
                     <p className="mt-0.5 text-[11px] text-muted">
-                      {meeting.location || "No location added"}
+                      {meeting.platform} · {meeting.location || "No venue"}
                     </p>
                   </td>
                   <td className="px-6 py-5">
@@ -290,37 +333,36 @@ export function MeetingsView() {
                     </div>
                   </td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              );
+            })}
+          </tbody>
+        </table>
 
-          {filteredMeetings.length === 0 && (
-            <EmptyState message="No meetings found. Try another search or create a meeting." />
-          )}
-        </div>
-
-        <div className="border-t border-border px-6 py-4 text-xs text-muted">
-          Showing {filteredMeetings.length} of {meetings.length} meetings
-        </div>
-      </section>
+        {filteredMeetings.length === 0 && (
+          <EmptyState message="No meetings match your search or filters." />
+        )}
+      </DataTable>
 
       <Modal
         open={showForm}
         onClose={() => setShowForm(false)}
         eyebrow="BuzzFlow Connect"
         title={editingId !== null ? "Edit Meeting" : "Create Meeting"}
-        subtitle="Configure your next business connection."
-        maxWidthClassName="max-w-[580px]"
+        subtitle="End time must be after start time. No external calendar sync is performed yet."
+        maxWidthClassName="max-w-xl"
       >
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           {formError && (
-            <div className="rounded-xl border border-danger-border bg-danger-bg px-4 py-3 text-xs font-medium text-danger-fg">
+            <div
+              role="alert"
+              className="rounded-xl border border-danger-border bg-danger-bg px-4 py-3 text-xs font-medium text-danger-fg"
+            >
               {formError}
             </div>
           )}
 
           <div>
-            <label htmlFor="meeting-title" className="mb-2 block text-xs font-semibold">
+            <label htmlFor="meeting-title" className="mb-1.5 block text-xs font-semibold">
               Meeting Title
             </label>
             <input
@@ -330,20 +372,34 @@ export function MeetingsView() {
               placeholder="e.g. Project Discussion"
               value={form.title}
               onChange={(event) => setForm({ ...form, title: event.target.value })}
-              className="w-full rounded-xl border border-border bg-surface-muted/40 p-3.5 text-sm text-foreground outline-none transition placeholder:text-muted-subtle focus:border-accent"
+              className="w-full rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none placeholder:text-muted-subtle focus:border-accent"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="meeting-description" className="mb-1.5 block text-xs font-semibold">
+              Description <span className="font-normal text-muted">(optional)</span>
+            </label>
+            <textarea
+              id="meeting-description"
+              rows={2}
+              placeholder="Agenda or notes for the meeting..."
+              value={form.description}
+              onChange={(event) => setForm({ ...form, description: event.target.value })}
+              className="w-full resize-none rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none placeholder:text-muted-subtle focus:border-accent"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="meeting-customer-select" className="mb-2 block text-xs font-semibold">
+              <label htmlFor="meeting-customer-select" className="mb-1.5 block text-xs font-semibold">
                 Linked Customer
               </label>
               <select
                 id="meeting-customer-select"
                 value={form.customerId}
                 onChange={(event) => selectCustomer(event.target.value)}
-                className="w-full rounded-xl border border-border bg-surface p-3.5 text-sm text-foreground outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-border bg-surface p-3 text-sm text-foreground outline-none focus:border-accent"
               >
                 <option value="">Custom participant</option>
                 {customers.map((customer) => (
@@ -355,7 +411,7 @@ export function MeetingsView() {
             </div>
 
             <div>
-              <label htmlFor="meeting-customer" className="mb-2 block text-xs font-semibold">
+              <label htmlFor="meeting-customer" className="mb-1.5 block text-xs font-semibold">
                 Participant Name
               </label>
               <input
@@ -365,15 +421,15 @@ export function MeetingsView() {
                 placeholder="Enter participant name"
                 value={form.customer}
                 onChange={(event) => setForm({ ...form, customer: event.target.value })}
-                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3.5 text-sm text-foreground outline-none transition placeholder:text-muted-subtle focus:border-accent"
+                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none placeholder:text-muted-subtle focus:border-accent"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
-              <label htmlFor="meeting-date" className="mb-2 block text-xs font-semibold">
-                Meeting Date
+              <label htmlFor="meeting-date" className="mb-1.5 block text-xs font-semibold">
+                Date
               </label>
               <input
                 id="meeting-date"
@@ -381,13 +437,13 @@ export function MeetingsView() {
                 type="date"
                 value={form.date}
                 onChange={(event) => setForm({ ...form, date: event.target.value })}
-                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3.5 text-sm text-foreground outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none focus:border-accent"
               />
             </div>
 
             <div>
-              <label htmlFor="meeting-time" className="mb-2 block text-xs font-semibold">
-                Meeting Time
+              <label htmlFor="meeting-time" className="mb-1.5 block text-xs font-semibold">
+                Start Time
               </label>
               <input
                 id="meeting-time"
@@ -395,78 +451,116 @@ export function MeetingsView() {
                 type="time"
                 value={form.time}
                 onChange={(event) => setForm({ ...form, time: event.target.value })}
-                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3.5 text-sm text-foreground outline-none transition focus:border-accent"
+                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none focus:border-accent"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="meeting-end-time" className="mb-1.5 block text-xs font-semibold">
+                End Time
+              </label>
+              <input
+                id="meeting-end-time"
+                required
+                type="time"
+                value={form.endTime}
+                onChange={(event) => setForm({ ...form, endTime: event.target.value })}
+                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none focus:border-accent"
               />
             </div>
           </div>
 
-          <div>
-            <label htmlFor="meeting-platform" className="mb-2 block text-xs font-semibold">
-              Meeting Platform
-            </label>
-            <select
-              id="meeting-platform"
-              value={form.platform}
-              onChange={(event) =>
-                setForm({ ...form, platform: event.target.value as MeetingPlatform })
-              }
-              className="w-full rounded-xl border border-border bg-surface p-3.5 text-sm text-foreground outline-none transition focus:border-accent"
-            >
-              <option value="Google Meet">Google Meet</option>
-              <option value="Zoom">Zoom</option>
-              <option value="Microsoft Teams">Microsoft Teams</option>
-              <option value="In Person">In Person</option>
-              <option value="Other">Other</option>
-            </select>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label htmlFor="meeting-type" className="mb-1.5 block text-xs font-semibold">
+                Type
+              </label>
+              <select
+                id="meeting-type"
+                value={form.meetingType}
+                onChange={(event) =>
+                  setForm({ ...form, meetingType: event.target.value as MeetingType })
+                }
+                className="w-full rounded-xl border border-border bg-surface p-3 text-sm text-foreground outline-none focus:border-accent"
+              >
+                <option value="Client Call">Client Call</option>
+                <option value="Review">Review</option>
+                <option value="Onboarding">Onboarding</option>
+                <option value="Strategy">Strategy</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="meeting-platform" className="mb-1.5 block text-xs font-semibold">
+                Platform
+              </label>
+              <select
+                id="meeting-platform"
+                value={form.platform}
+                onChange={(event) =>
+                  setForm({ ...form, platform: event.target.value as MeetingPlatform })
+                }
+                className="w-full rounded-xl border border-border bg-surface p-3 text-sm text-foreground outline-none focus:border-accent"
+              >
+                <option value="Google Meet">Google Meet</option>
+                <option value="Zoom">Zoom</option>
+                <option value="Microsoft Teams">Microsoft Teams</option>
+                <option value="In Person">In Person</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="meeting-status" className="mb-1.5 block text-xs font-semibold">
+                Status
+              </label>
+              <select
+                id="meeting-status"
+                value={form.status}
+                onChange={(event) =>
+                  setForm({ ...form, status: event.target.value as MeetingStatus })
+                }
+                className="w-full rounded-xl border border-border bg-surface p-3 text-sm text-foreground outline-none focus:border-accent"
+              >
+                <option value="Upcoming">Upcoming</option>
+                <option value="Completed">Completed</option>
+                <option value="Cancelled">Cancelled</option>
+              </select>
+            </div>
           </div>
 
-          <div>
-            <label htmlFor="meeting-url" className="mb-2 block text-xs font-semibold">
-              Meeting URL
-            </label>
-            <input
-              id="meeting-url"
-              type="url"
-              placeholder="https://meet.google.com/..."
-              value={form.meetingLink}
-              onChange={(event) => setForm({ ...form, meetingLink: event.target.value })}
-              className="w-full rounded-xl border border-border bg-surface-muted/40 p-3.5 text-sm text-foreground outline-none transition placeholder:text-muted-subtle focus:border-accent"
-            />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="meeting-url" className="mb-1.5 block text-xs font-semibold">
+                Meeting Link <span className="font-normal text-muted">(optional)</span>
+              </label>
+              <input
+                id="meeting-url"
+                type="url"
+                placeholder="https://meet.google.com/..."
+                value={form.meetingLink}
+                onChange={(event) => setForm({ ...form, meetingLink: event.target.value })}
+                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none placeholder:text-muted-subtle focus:border-accent"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="meeting-location" className="mb-1.5 block text-xs font-semibold">
+                Location / Venue <span className="font-normal text-muted">(optional)</span>
+              </label>
+              <input
+                id="meeting-location"
+                type="text"
+                placeholder="Office, Conference Room..."
+                value={form.location}
+                onChange={(event) => setForm({ ...form, location: event.target.value })}
+                className="w-full rounded-xl border border-border bg-surface-muted/40 p-3 text-sm text-foreground outline-none placeholder:text-muted-subtle focus:border-accent"
+              />
+            </div>
           </div>
 
-          <div>
-            <label htmlFor="meeting-location" className="mb-2 block text-xs font-semibold">
-              Location / Venue
-            </label>
-            <input
-              id="meeting-location"
-              type="text"
-              placeholder="Office, Conference Room..."
-              value={form.location}
-              onChange={(event) => setForm({ ...form, location: event.target.value })}
-              className="w-full rounded-xl border border-border bg-surface-muted/40 p-3.5 text-sm text-foreground outline-none transition placeholder:text-muted-subtle focus:border-accent"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="meeting-status" className="mb-2 block text-xs font-semibold">
-              Meeting Status
-            </label>
-            <select
-              id="meeting-status"
-              value={form.status}
-              onChange={(event) =>
-                setForm({ ...form, status: event.target.value as MeetingStatus })
-              }
-              className="w-full rounded-xl border border-border bg-surface p-3.5 text-sm text-foreground outline-none transition focus:border-accent"
-            >
-              <option value="Upcoming">Upcoming</option>
-              <option value="Completed">Completed</option>
-              <option value="Cancelled">Cancelled</option>
-            </select>
-          </div>
-
-          <div className="flex gap-3 pt-3">
+          <div className="flex gap-3 pt-2">
             <button
               type="button"
               onClick={() => setShowForm(false)}

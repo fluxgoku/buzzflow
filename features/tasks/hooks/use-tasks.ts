@@ -2,8 +2,18 @@
 
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { useBuzzFlowData } from "@/components/providers/buzzflow-data-provider";
+import { useToast } from "@/components/shared/toast-provider";
 import { formatDate, getTodayIsoLocal } from "@/lib/formatters";
 import type { EntityId, Task, TaskPriority, TaskSource, TaskStatus } from "../types";
+
+export type TaskSort = "due-asc" | "due-desc" | "priority";
+
+const PRIORITY_WEIGHT: Record<TaskPriority, number> = {
+  Urgent: 0,
+  High: 1,
+  Medium: 2,
+  Low: 3,
+};
 
 const noopSubscribe = () => () => {};
 const getServerToday = () => "";
@@ -25,28 +35,46 @@ export const EMPTY_TASK_FORM = {
 export function useTasks() {
   const { customers, tasks, addTask, updateTask, updateTaskStatus, deleteTask } =
     useBuzzFlowData();
+  const { showToast } = useToast();
 
   const [search, setSearch] = useState("");
-  const [priorityFilter, setPriorityFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState<"All" | TaskStatus>("All");
+  const [priorityFilter, setPriorityFilter] = useState<"All" | TaskPriority>("All");
+  const [sortBy, setSortBy] = useState<TaskSort>("due-asc");
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<EntityId | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
   const [form, setForm] = useState(EMPTY_TASK_FORM);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const today = useSyncExternalStore(noopSubscribe, getTodayIsoLocal, getServerToday);
 
   const filteredTasks = useMemo(() => {
-    const query = search.toLowerCase();
-    return tasks.filter((task) => {
+    const query = search.trim().toLowerCase();
+    const list = tasks.filter((task) => {
       const matchesSearch =
+        query === "" ||
         `${task.title} ${task.customer} ${task.description} ${task.assignee}`
           .toLowerCase()
           .includes(query);
+      const matchesStatus =
+        statusFilter === "All" || task.status === statusFilter;
       const matchesPriority =
         priorityFilter === "All" || task.priority === priorityFilter;
-      return matchesSearch && matchesPriority;
+      return matchesSearch && matchesStatus && matchesPriority;
     });
-  }, [tasks, search, priorityFilter]);
+
+    return [...list].sort((a, b) => {
+      if (sortBy === "priority") {
+        return PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority];
+      }
+      const dateA = a.dueDate || "9999-12-31";
+      const dateB = b.dueDate || "9999-12-31";
+      return sortBy === "due-desc"
+        ? dateB.localeCompare(dateA)
+        : dateA.localeCompare(dateB);
+    });
+  }, [tasks, search, statusFilter, priorityFilter, sortBy]);
 
   const completed = useMemo(
     () => tasks.filter((task) => task.status === "Completed").length,
@@ -65,12 +93,14 @@ export function useTasks() {
 
   const openAddForm = (initialStatus: TaskStatus = "To Do") => {
     setEditingId(null);
+    setFormError(null);
     setForm({ ...EMPTY_TASK_FORM, status: initialStatus });
     setShowForm(true);
   };
 
   const openEditForm = (task: Task) => {
     setEditingId(task.id);
+    setFormError(null);
     const matched =
       customers.find((c) => c.id === task.customerId) ??
       customers.find((c) => c.name === task.customer);
@@ -97,14 +127,20 @@ export function useTasks() {
     }));
   };
 
-  const submitForm = () => {
+  const submitForm = (): boolean => {
+    setFormError(null);
+    if (!form.title.trim()) {
+      setFormError("Task title is required.");
+      return false;
+    }
+
     const matched = customers.find((c) => String(c.id) === form.customerId);
     const payload = {
-      title: form.title,
-      description: form.description,
+      title: form.title.trim(),
+      description: form.description.trim(),
       customerId: matched?.id,
       customer: matched ? matched.name : form.customer,
-      assignee: form.assignee,
+      assignee: form.assignee.trim() || "You",
       dueDate: form.dueDate,
       priority: form.priority,
       status: form.status,
@@ -113,13 +149,31 @@ export function useTasks() {
 
     if (editingId !== null) {
       updateTask(editingId, payload);
+      showToast(`Task "${payload.title}" updated.`, "success");
     } else {
       addTask(payload);
+      showToast(`Task "${payload.title}" created.`, "success");
     }
 
     setShowForm(false);
     setEditingId(null);
     setForm(EMPTY_TASK_FORM);
+    return true;
+  };
+
+  const moveTaskStatus = (id: EntityId, status: TaskStatus) => {
+    updateTaskStatus(id, status);
+    showToast(
+      status === "Completed" ? "Task marked complete." : `Task moved to ${status}.`,
+      "success"
+    );
+  };
+
+  const confirmDelete = () => {
+    if (!deleteTarget) return;
+    deleteTask(deleteTarget.id);
+    showToast(`Task "${deleteTarget.title}" deleted.`, "success");
+    setDeleteTarget(null);
   };
 
   const getDeadline = (task: Task) => {
@@ -139,23 +193,26 @@ export function useTasks() {
     completionRate,
     search,
     setSearch,
+    statusFilter,
+    setStatusFilter,
     priorityFilter,
     setPriorityFilter,
+    sortBy,
+    setSortBy,
     showForm,
     setShowForm,
     editingId,
     form,
     setForm,
+    formError,
     openAddForm,
     openEditForm,
     selectCustomer,
     submitForm,
-    updateTaskStatus,
+    moveTaskStatus,
     getDeadline,
     deleteTarget,
     setDeleteTarget,
-    confirmDelete: () => {
-      if (deleteTarget) deleteTask(deleteTarget.id);
-    },
+    confirmDelete,
   };
 }

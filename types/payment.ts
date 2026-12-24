@@ -15,4 +15,7 @@ export interface Payment extends Timestamps {
   date: string;
   method: PaymentMethod;
   status: PaymentStatus;
+  /** Manual transaction/UTR/receipt reference string. */
+  reference?: string;
+  notes?: string;
 }

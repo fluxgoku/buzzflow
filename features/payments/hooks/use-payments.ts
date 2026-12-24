@@ -2,38 +2,75 @@
 
 import { useMemo, useState } from "react";
 import { useBuzzFlowData } from "@/components/providers/buzzflow-data-provider";
+import { useToast } from "@/components/shared/toast-provider";
+import { getRemainingBalanceForPayment } from "@/lib/business-rules";
 import { getTodayIsoLocal } from "@/lib/formatters";
 import type { EntityId, Payment, PaymentMethod, PaymentStatus } from "../types";
 
+export type PaymentSort = "date-desc" | "date-asc" | "amount-desc";
+
 export const EMPTY_PAYMENT_FORM = {
-  customerId: "",
   invoiceId: "",
+  customerId: "",
   amount: "",
   date: "",
   method: "UPI" as PaymentMethod,
   status: "Paid" as PaymentStatus,
+  reference: "",
+  notes: "",
 };
 
 export function usePayments() {
   const { customers, invoices, payments, addPayment, updatePayment, deletePayment } =
     useBuzzFlowData();
+  const { showToast } = useToast();
 
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"All" | PaymentStatus>("All");
+  const [methodFilter, setMethodFilter] = useState<"All" | PaymentMethod>("All");
+  const [sortBy, setSortBy] = useState<PaymentSort>("date-desc");
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<EntityId | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Payment | null>(null);
   const [form, setForm] = useState(EMPTY_PAYMENT_FORM);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const nonDraftInvoices = useMemo(
+    () => invoices.filter((inv) => inv.status !== "Draft"),
+    [invoices]
+  );
+
+  const selectedInvoice = useMemo(
+    () => invoices.find((inv) => String(inv.id) === form.invoiceId),
+    [invoices, form.invoiceId]
+  );
+
+  const selectedRemaining = useMemo(() => {
+    if (!selectedInvoice) return null;
+    return getRemainingBalanceForPayment(selectedInvoice, payments, editingId);
+  }, [selectedInvoice, payments, editingId]);
+
   const filteredPayments = useMemo(() => {
-    const query = search.toLowerCase();
-    return payments.filter(
-      (payment) =>
-        payment.paymentId.toLowerCase().includes(query) ||
-        payment.customer.toLowerCase().includes(query) ||
-        payment.invoice.toLowerCase().includes(query)
-    );
-  }, [payments, search]);
+    const query = search.trim().toLowerCase();
+    const list = payments.filter((payment) => {
+      const matchesStatus =
+        statusFilter === "All" || payment.status === statusFilter;
+      const matchesMethod =
+        methodFilter === "All" || payment.method === methodFilter;
+      const matchesQuery =
+        query === "" ||
+        `${payment.paymentId} ${payment.reference ?? ""} ${payment.customer} ${payment.invoice}`
+          .toLowerCase()
+          .includes(query);
+      return matchesStatus && matchesMethod && matchesQuery;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === "date-asc") return a.date.localeCompare(b.date);
+      if (sortBy === "amount-desc") return b.amount - a.amount;
+      return b.date.localeCompare(a.date);
+    });
+  }, [payments, search, statusFilter, methodFilter, sortBy]);
 
   const totals = useMemo(() => {
     const totalReceived = payments
@@ -42,7 +79,6 @@ export function usePayments() {
     const totalPending = payments
       .filter((pay) => pay.status === "Pending")
       .reduce((sum, pay) => sum + pay.amount, 0);
-
     return { totalReceived, totalPending };
   }, [payments]);
 
@@ -67,80 +103,108 @@ export function usePayments() {
       invoices.find((i) => i.invoiceNo === payment.invoice);
 
     setForm({
-      customerId: matchedCustomer ? String(matchedCustomer.id) : "",
       invoiceId: matchedInvoice ? String(matchedInvoice.id) : "",
+      customerId: matchedCustomer ? String(matchedCustomer.id) : "",
       amount: String(payment.amount),
       date: payment.date,
       method: payment.method,
       status: payment.status,
+      reference: payment.reference ?? "",
+      notes: payment.notes ?? "",
     });
     setShowForm(true);
   };
 
   const handleInvoiceChange = (invoiceId: string) => {
-    const selectedInvoice = invoices.find((inv) => String(inv.id) === invoiceId);
-    if (!selectedInvoice) {
+    setFormError(null);
+    const invoice = invoices.find((inv) => String(inv.id) === invoiceId);
+    if (!invoice) {
       setForm((prev) => ({ ...prev, invoiceId }));
       return;
     }
 
+    const remaining = getRemainingBalanceForPayment(invoice, payments, editingId);
     setForm((prev) => ({
       ...prev,
       invoiceId,
       customerId:
-        selectedInvoice.customerId !== undefined
-          ? String(selectedInvoice.customerId)
+        invoice.customerId !== undefined
+          ? String(invoice.customerId)
           : prev.customerId,
-      amount: String(selectedInvoice.amount),
+      amount: remaining > 0 ? String(remaining) : String(invoice.amount),
     }));
   };
 
   const submitForm = (): boolean => {
     setFormError(null);
-    const selectedInvoice = invoices.find((inv) => String(inv.id) === form.invoiceId);
-    const selectedCustomer = customers.find((c) => String(c.id) === form.customerId);
+    const invoice = invoices.find((inv) => String(inv.id) === form.invoiceId);
+    const customer =
+      customers.find((c) => String(c.id) === form.customerId) ??
+      customers.find((c) => c.id === invoice?.customerId);
 
-    if (!selectedInvoice || !selectedCustomer) {
-      setFormError("Please select both a customer and an invoice.");
-      return false;
-    }
-
-    if (Number(form.amount) <= 0) {
-      setFormError("Please enter a valid payment amount.");
+    if (!invoice) {
+      setFormError("Please select an existing invoice.");
       return false;
     }
 
     const payload = {
-      customerId: selectedCustomer.id,
-      customer: selectedCustomer.name,
-      invoiceId: selectedInvoice.id,
-      invoice: selectedInvoice.invoiceNo,
+      customerId: customer?.id ?? invoice.customerId,
+      customer: customer?.name ?? invoice.customer,
+      invoiceId: invoice.id,
+      invoice: invoice.invoiceNo,
       amount: Number(form.amount),
       date: form.date,
       method: form.method,
       status: form.status,
+      reference: form.reference.trim(),
+      notes: form.notes.trim(),
     };
 
-    if (editingId !== null) {
-      updatePayment(editingId, payload);
-    } else {
-      addPayment(payload);
+    const result =
+      editingId !== null
+        ? updatePayment(editingId, payload)
+        : addPayment(payload);
+
+    if (!result.ok) {
+      setFormError(result.error);
+      return false;
     }
 
+    showToast(
+      editingId !== null
+        ? "Payment record updated."
+        : `Payment recorded for ${invoice.invoiceNo}.`,
+      "success"
+    );
     setShowForm(false);
     setEditingId(null);
     setForm(EMPTY_PAYMENT_FORM);
     return true;
   };
 
+  const confirmDelete = () => {
+    if (!deleteTarget) return;
+    deletePayment(deleteTarget.id);
+    showToast(`Payment ${deleteTarget.paymentId} deleted.`, "success");
+    setDeleteTarget(null);
+  };
+
   return {
     customers,
-    invoices,
+    nonDraftInvoices,
+    selectedInvoice,
+    selectedRemaining,
     payments,
     filteredPayments,
     totals,
     search,
     setSearch,
+    statusFilter,
+    setStatusFilter,
+    methodFilter,
+    setMethodFilter,
+    sortBy,
+    setSortBy,
     showForm,
     setShowForm,
     editingId,
@@ -153,8 +217,6 @@ export function usePayments() {
     submitForm,
     deleteTarget,
     setDeleteTarget,
-    confirmDelete: () => {
-      if (deleteTarget) deletePayment(deleteTarget.id);
-    },
+    confirmDelete,
   };
 }

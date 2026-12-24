@@ -12,6 +12,11 @@ import {
   deriveInvoiceStatus,
   getPaidPaiseByInvoice,
 } from "@/features/analytics/services/calculations";
+import {
+  getCustomerDependencies,
+  getInvoiceDeletionCheck,
+  validatePaymentAgainstInvoice,
+} from "@/lib/business-rules";
 import { formatCurrency, getNextSequentialCode, getTodayIsoLocal } from "@/lib/formatters";
 import type {
   ActivityEvent,
@@ -30,6 +35,8 @@ export type PaymentInput = Omit<Payment, "id" | "paymentId" | "createdAt" | "upd
 export type MeetingInput = Omit<Meeting, "id" | "createdAt" | "updatedAt">;
 export type TaskInput = Omit<Task, "id" | "createdAt" | "updatedAt">;
 
+export type MutationResult = { ok: true } | { ok: false; error: string };
+
 interface BuzzFlowDataContextValue {
   customers: Customer[];
   invoices: Invoice[];
@@ -39,12 +46,12 @@ interface BuzzFlowDataContextValue {
   activityEvents: ActivityEvent[];
   addCustomer: (input: CustomerInput) => Customer;
   updateCustomer: (id: EntityId, input: CustomerInput) => void;
-  deleteCustomer: (id: EntityId) => void;
+  deleteCustomer: (id: EntityId) => MutationResult;
   addInvoice: (input: InvoiceInput) => Invoice;
   updateInvoice: (id: EntityId, input: InvoiceInput) => void;
-  deleteInvoice: (id: EntityId) => void;
-  addPayment: (input: PaymentInput) => Payment;
-  updatePayment: (id: EntityId, input: PaymentInput) => void;
+  deleteInvoice: (id: EntityId) => MutationResult;
+  addPayment: (input: PaymentInput) => MutationResult & { payment?: Payment };
+  updatePayment: (id: EntityId, input: PaymentInput) => MutationResult;
   deletePayment: (id: EntityId) => void;
   addMeeting: (input: MeetingInput) => Meeting;
   updateMeeting: (id: EntityId, input: MeetingInput) => void;
@@ -112,7 +119,7 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
         type: "customer",
         title: `New customer added: ${created.name}`,
         detail: created.company,
-        href: "/customers",
+        href: `/customers/${created.id}`,
         entityId: created.id,
       });
       return created;
@@ -144,39 +151,36 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
         type: "customer",
         title: `Customer updated: ${input.name}`,
         detail: input.company,
-        href: "/customers",
+        href: `/customers/${id}`,
         entityId: id,
       });
     },
     [recordActivity]
   );
 
-  const deleteCustomer = useCallback((id: EntityId) => {
-    setCustomers((prev) => prev.filter((customer) => customer.id !== id));
-    setInvoices((prev) =>
-      prev.map((inv) => (inv.customerId === id ? { ...inv, customerId: undefined } : inv))
-    );
-    setPayments((prev) =>
-      prev.map((pay) => (pay.customerId === id ? { ...pay, customerId: undefined } : pay))
-    );
-    setMeetings((prev) =>
-      prev.map((mtg) => (mtg.customerId === id ? { ...mtg, customerId: undefined } : mtg))
-    );
-    setTasks((prev) =>
-      prev.map((tsk) => (tsk.customerId === id ? { ...tsk, customerId: undefined } : tsk))
-    );
-  }, []);
+  const deleteCustomer = useCallback(
+    (id: EntityId): MutationResult => {
+      const deps = getCustomerDependencies(id, { invoices, payments, meetings, tasks });
+      if (!deps.canDelete) {
+        return { ok: false, error: deps.reason };
+      }
+      setCustomers((prev) => prev.filter((customer) => customer.id !== id));
+      return { ok: true };
+    },
+    [invoices, payments, meetings, tasks]
+  );
 
   const addInvoice = useCallback(
     (input: InvoiceInput): Invoice => {
+      const todayIso = getTodayIsoLocal();
       const created: Invoice = {
         id: Date.now(),
         invoiceNo: getNextSequentialCode(
           invoices.map((inv) => inv.invoiceNo),
           "INV"
         ),
-        createdAt: getTodayIsoLocal(),
-        updatedAt: getTodayIsoLocal(),
+        createdAt: todayIso,
+        updatedAt: todayIso,
         ...input,
       };
       setInvoices((prev) => [created, ...prev]);
@@ -184,7 +188,7 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
         type: "invoice",
         title: `Invoice created (${created.invoiceNo})`,
         detail: `${created.customer} · ${formatCurrency(created.amount)}`,
-        href: "/invoices",
+        href: `/invoices/${created.id}`,
         entityId: created.id,
       });
       return created;
@@ -195,10 +199,13 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
   const updateInvoice = useCallback(
     (id: EntityId, input: InvoiceInput) => {
       const todayIso = getTodayIsoLocal();
-      setInvoices((prev) =>
-        prev.map((inv) =>
-          inv.id === id ? { ...inv, ...input, updatedAt: todayIso } : inv
-        )
+      const nextInvoices = invoices.map((inv) =>
+        inv.id === id ? { ...inv, ...input, updatedAt: todayIso } : inv
+      );
+      setInvoices(
+        input.status === "Draft"
+          ? nextInvoices
+          : reconcileInvoiceStatus(nextInvoices, payments, id)
       );
       setPayments((prev) =>
         prev.map((pay) =>
@@ -210,23 +217,44 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
       recordActivity({
         type: "invoice",
         title: `Invoice updated`,
-        detail: `${input.customer} · ${input.status}`,
-        href: "/invoices",
+        detail: `${input.customer} · ${formatCurrency(input.amount)}`,
+        href: `/invoices/${id}`,
         entityId: id,
       });
     },
-    [recordActivity]
+    [invoices, payments, recordActivity]
   );
 
-  const deleteInvoice = useCallback((id: EntityId) => {
-    setInvoices((prev) => prev.filter((inv) => inv.id !== id));
-    setPayments((prev) =>
-      prev.map((pay) => (pay.invoiceId === id ? { ...pay, invoiceId: undefined } : pay))
-    );
-  }, []);
+  const deleteInvoice = useCallback(
+    (id: EntityId): MutationResult => {
+      const target = invoices.find((inv) => inv.id === id);
+      if (!target) {
+        return { ok: false, error: "Invoice not found." };
+      }
+      const check = getInvoiceDeletionCheck(target, payments);
+      if (!check.canDelete) {
+        return { ok: false, error: check.reason };
+      }
+      setInvoices((prev) => prev.filter((inv) => inv.id !== id));
+      return { ok: true };
+    },
+    [invoices, payments]
+  );
 
   const addPayment = useCallback(
-    (input: PaymentInput): Payment => {
+    (input: PaymentInput): MutationResult & { payment?: Payment } => {
+      const targetInvoice = invoices.find((inv) => inv.id === input.invoiceId);
+      const validationError = validatePaymentAgainstInvoice({
+        invoice: targetInvoice,
+        payments,
+        amount: input.amount,
+        status: input.status,
+        date: input.date,
+      });
+      if (validationError) {
+        return { ok: false, error: validationError };
+      }
+
       const todayIso = getTodayIsoLocal();
       const created: Payment = {
         id: Date.now(),
@@ -251,13 +279,26 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
         href: "/payments",
         entityId: created.id,
       });
-      return created;
+      return { ok: true, payment: created };
     },
-    [payments, recordActivity]
+    [invoices, payments, recordActivity]
   );
 
   const updatePayment = useCallback(
-    (id: EntityId, input: PaymentInput) => {
+    (id: EntityId, input: PaymentInput): MutationResult => {
+      const targetInvoice = invoices.find((inv) => inv.id === input.invoiceId);
+      const validationError = validatePaymentAgainstInvoice({
+        invoice: targetInvoice,
+        payments,
+        amount: input.amount,
+        status: input.status,
+        date: input.date,
+        excludePaymentId: id,
+      });
+      if (validationError) {
+        return { ok: false, error: validationError };
+      }
+
       const previous = payments.find((pay) => pay.id === id);
       const nextPayments = payments.map((pay) =>
         pay.id === id ? { ...pay, ...input, updatedAt: getTodayIsoLocal() } : pay
@@ -277,8 +318,9 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
         href: "/payments",
         entityId: id,
       });
+      return { ok: true };
     },
-    [payments, recordActivity]
+    [invoices, payments, recordActivity]
   );
 
   const deletePayment = useCallback(

@@ -9,5 +9,7 @@ export interface Customer extends Timestamps {
   email: string;
   phone: string;
   company: string;
+  address?: string;
+  notes?: string;
   status: CustomerStatus;
 }
