@@ -106,7 +106,7 @@ export function AnalyticsView() {
         </div>
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-          <div className="rounded-2xl border border-border bg-surface p-6">
+          <div className="min-w-0 rounded-2xl border border-border bg-surface p-6">
             <h3 className="text-base font-bold">Payment Collection Trend</h3>
             <p className="mb-5 mt-1 text-xs text-muted">
               Paid payments grouped by payment date ({snapshot.range.label})
@@ -119,7 +119,7 @@ export function AnalyticsView() {
             />
           </div>
 
-          <div className="rounded-2xl border border-border bg-surface p-6">
+          <div className="min-w-0 rounded-2xl border border-border bg-surface p-6">
             <h3 className="text-base font-bold">Invoice Creation Trend</h3>
             <p className="mb-5 mt-1 text-xs text-muted">
               Non-draft invoices grouped by issue date ({snapshot.range.label})

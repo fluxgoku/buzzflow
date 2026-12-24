@@ -41,13 +41,25 @@ export function Topbar({
   const { invoices, meetings, tasks } = useBuzzFlowData();
   const meta = getActiveMeta(pathname);
 
+  const invoicePriority: Record<string, number> = {
+    Overdue: 0,
+    "Partially Paid": 1,
+    Pending: 2,
+  };
+
   const notifications = [
     ...invoices
-      .filter((inv) => inv.status !== "Paid")
+      .filter((inv) => inv.status !== "Paid" && inv.status !== "Draft")
+      .sort((a, b) => (invoicePriority[a.status] ?? 9) - (invoicePriority[b.status] ?? 9))
       .slice(0, 1)
       .map((inv) => ({
         id: `inv-${inv.id}`,
-        title: inv.status === "Overdue" ? "Invoice overdue" : "Invoice pending",
+        title:
+          inv.status === "Overdue"
+            ? "Invoice overdue"
+            : inv.status === "Partially Paid"
+              ? "Invoice partially paid"
+              : "Invoice pending",
         detail: `${inv.invoiceNo} · ${inv.customer}`,
         href: "/invoices",
       })),

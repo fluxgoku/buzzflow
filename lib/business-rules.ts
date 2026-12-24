@@ -123,7 +123,7 @@ export function getInvoiceDeletionCheck(invoice: Invoice, payments: Payment[]) {
     canDelete: linkedPayments.length === 0,
     reason:
       linkedPayments.length > 0
-        ? `Cannot delete ${invoice.invoiceNo} because ${linkedPayments.length} payment record${linkedPayments.length === 1 ? "" : "s"} reference it. Delete or reassign the payment${linkedPayments.length === 1 ? "" : "s"} first.`
+        ? `Cannot delete ${invoice.invoiceNo} because ${linkedPayments.length} payment record${linkedPayments.length === 1 ? "" : "s"} reference${linkedPayments.length === 1 ? "s" : ""} it. Delete or reassign the payment${linkedPayments.length === 1 ? "" : "s"} first.`
         : "",
   };
 }

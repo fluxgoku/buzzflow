@@ -33,7 +33,8 @@ export function BarChart({
     valueMode === "currency" ? formatCurrency(value) : `${value}`;
 
   const activePoint = activeIndex !== null ? points[activeIndex] : null;
-  const labelStep = points.length > 14 ? Math.ceil(points.length / 8) : 1;
+  const labelStep = points.length > 14 ? Math.ceil(points.length / 7) : 1;
+  const dense = points.length > 14;
 
   if (!hasData) {
     return (
@@ -54,10 +55,10 @@ export function BarChart({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="min-w-0 space-y-3">
       {/* Interactive value readout (works with mouse hover & keyboard focus) */}
-      <div className="flex min-h-[22px] items-center justify-between text-xs text-muted">
-        <span>
+      <div className="flex min-h-[22px] items-center justify-between gap-2 text-xs text-muted">
+        <span className="truncate">
           {activePoint ? (
             <>
               <strong className="font-semibold text-foreground">
@@ -71,14 +72,20 @@ export function BarChart({
             "Hover or focus a bar to inspect period totals."
           )}
         </span>
-        <span className="font-medium text-foreground">Peak: {formatValue(maxValue)}</span>
+        <span className="shrink-0 font-medium text-foreground">
+          Peak: {formatValue(maxValue)}
+        </span>
       </div>
 
       {/* Chart grid + bars */}
       <div
         role="img"
         aria-label={ariaLabel}
-        className={cn("relative flex items-end gap-1 sm:gap-2", heightClassName)}
+        className={cn(
+          "relative flex min-w-0 items-end",
+          dense ? "gap-[3px] sm:gap-1" : "gap-1 sm:gap-2",
+          heightClassName
+        )}
       >
         {/* Subtle horizontal reference lines */}
         <div
@@ -93,15 +100,17 @@ export function BarChart({
         {points.map((point, index) => {
           const val = valueMode === "currency" ? point.amount : point.count;
           const pct = val > 0 ? Math.max(4, Math.round((val / maxValue) * 100)) : 0;
-          const showLabel =
-            index % labelStep === 0 || index === points.length - 1;
+          const isFirst = index === 0;
+          const isLast = index === points.length - 1;
+          const nearLast = !isLast && points.length - 1 - index < Math.ceil(labelStep / 2);
+          const showLabel = isLast || (!nearLast && index % labelStep === 0);
 
           return (
             <div
               key={point.isoKey}
-              className="relative z-10 flex h-full flex-1 flex-col items-center justify-end"
+              className="relative z-10 flex h-full min-w-0 flex-1 flex-col items-center justify-end"
             >
-              <div className="flex h-[calc(100%-28px)] w-full items-end justify-center">
+              <div className="flex h-[calc(100%-28px)] w-full min-w-0 items-end justify-center">
                 <button
                   type="button"
                   onMouseEnter={() => setActiveIndex(index)}
@@ -119,9 +128,22 @@ export function BarChart({
                   )}
                 />
               </div>
-              <span className="mt-2 h-5 whitespace-nowrap text-[10px] text-muted sm:text-[11px]">
-                {showLabel ? point.label : ""}
-              </span>
+              <div className="relative mt-2 h-5 w-full">
+                {showLabel && (
+                  <span
+                    className={cn(
+                      "absolute top-0 whitespace-nowrap text-[10px] text-muted sm:text-[11px]",
+                      isFirst
+                        ? "left-0"
+                        : isLast
+                          ? "right-0"
+                          : "left-1/2 -translate-x-1/2"
+                    )}
+                  >
+                    {point.label}
+                  </span>
+                )}
+              </div>
             </div>
           );
         })}
