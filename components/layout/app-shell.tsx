@@ -1,19 +1,62 @@
 "use client";
 
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, useMemo, useState, type ReactNode } from "react";
+import { useAuth } from "@/features/auth/hooks/use-auth";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
-import { PREVIEW_WORKSPACES } from "./workspace-switcher";
+import { PREVIEW_WORKSPACES, type WorkspaceOption } from "./workspace-switcher";
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const {
+    user,
+    status,
+    workspaces: authWorkspaces,
+    activeWorkspaceId: authWorkspaceId,
+    selectWorkspace: selectAuthWorkspace,
+  } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(
+  const [previewWorkspaceId, setPreviewWorkspaceId] = useState(
     PREVIEW_WORKSPACES[0].id
   );
 
+  const isAuthenticated = status === "authenticated" && authWorkspaces.length > 0;
+
+  const workspaces: WorkspaceOption[] = useMemo(() => {
+    if (!isAuthenticated) return PREVIEW_WORKSPACES;
+    return authWorkspaces.map((ws) => ({
+      id: ws.id,
+      name: ws.name,
+      plan: `${ws.plan} · ${ws.role}`,
+      initial: ws.name.trim().charAt(0).toUpperCase() || "W",
+    }));
+  }, [isAuthenticated, authWorkspaces]);
+
+  const selectedWorkspaceId = isAuthenticated
+    ? (authWorkspaceId ?? workspaces[0].id)
+    : previewWorkspaceId;
+
+  const handleSelectWorkspace = (id: string) => {
+    if (isAuthenticated) {
+      selectAuthWorkspace(id);
+    } else {
+      setPreviewWorkspaceId(id);
+    }
+  };
+
   const activeWorkspace =
-    PREVIEW_WORKSPACES.find((w) => w.id === selectedWorkspaceId) ??
-    PREVIEW_WORKSPACES[0];
+    workspaces.find((w) => w.id === selectedWorkspaceId) ?? workspaces[0];
+
+  const currentUserLabel = user
+    ? {
+        name: user.full_name,
+        subtitle: user.email,
+        initial: user.full_name.trim().charAt(0).toUpperCase() || "U",
+      }
+    : {
+        name: "Admin User",
+        subtitle: "Workspace Owner",
+        initial: "A",
+      };
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -26,6 +69,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
           activeWorkspace={activeWorkspace}
+          userLabel={currentUserLabel}
         />
       </Suspense>
 
@@ -37,9 +81,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         >
           <Topbar
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
-            workspaces={PREVIEW_WORKSPACES}
+            workspaces={workspaces}
             selectedWorkspaceId={selectedWorkspaceId}
-            onSelectWorkspace={setSelectedWorkspaceId}
+            onSelectWorkspace={handleSelectWorkspace}
+            userLabel={currentUserLabel}
           />
         </Suspense>
         <main className="min-w-0 flex-1">{children}</main>

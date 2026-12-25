@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ALL_NAV_ITEMS } from "@/lib/constants";
-import { BellIcon, MenuIcon, MoonIcon, SunIcon } from "@/components/shared/icons";
+import { BellIcon, LogOutIcon, MenuIcon, MoonIcon, ShieldCheckIcon, SunIcon } from "@/components/shared/icons";
 import { useBuzzFlowData } from "@/components/providers/buzzflow-data-provider";
+import { useAuth } from "@/features/auth/hooks/use-auth";
 import { useTheme } from "./theme-provider";
 import { WorkspaceSwitcher, type WorkspaceOption } from "./workspace-switcher";
 
@@ -28,6 +29,7 @@ interface TopbarProps {
   workspaces: WorkspaceOption[];
   selectedWorkspaceId: string;
   onSelectWorkspace: (id: string) => void;
+  userLabel: { name: string; subtitle: string; initial: string };
 }
 
 export function Topbar({
@@ -35,9 +37,12 @@ export function Topbar({
   workspaces,
   selectedWorkspaceId,
   onSelectWorkspace,
+  userLabel,
 }: TopbarProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const { theme, toggleTheme } = useTheme();
+  const { status, logout } = useAuth();
   const { invoices, meetings, tasks } = useBuzzFlowData();
   const meta = getActiveMeta(pathname);
 
@@ -256,7 +261,7 @@ export function Topbar({
             aria-haspopup="menu"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-semibold text-accent-foreground transition hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
           >
-            A
+            {userLabel.initial}
           </button>
 
           {profileOpen && (
@@ -266,8 +271,8 @@ export function Topbar({
               className="absolute right-0 top-[calc(100%+8px)] z-30 w-56 rounded-2xl border border-border bg-surface-elevated p-2 shadow-2xl"
             >
               <div className="border-b border-border px-3 py-2.5">
-                <p className="text-sm font-semibold">Admin User</p>
-                <p className="text-xs text-muted">Workspace Owner</p>
+                <p className="truncate text-sm font-semibold">{userLabel.name}</p>
+                <p className="truncate text-xs text-muted">{userLabel.subtitle}</p>
               </div>
               <div className="pt-1.5">
                 <button
@@ -290,6 +295,33 @@ export function Topbar({
                 >
                   <span>Account settings</span>
                   <span className="text-[10px] font-medium">Soon</span>
+                </div>
+                <div className="mt-1 border-t border-border pt-1">
+                  {status === "authenticated" ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setProfileOpen(false);
+                        await logout();
+                        router.replace("/login");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium text-danger-fg transition hover:bg-danger-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <LogOutIcon className="h-4 w-4" />
+                      <span>Sign out</span>
+                    </button>
+                  ) : (
+                    <Link
+                      href="/login"
+                      role="menuitem"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium text-accent transition hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <ShieldCheckIcon className="h-4 w-4" />
+                      <span>Sign in</span>
+                    </Link>
+                  )}
                 </div>
               </div>
             </div>

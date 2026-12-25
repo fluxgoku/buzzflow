@@ -22,12 +22,14 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   activeWorkspace: WorkspaceOption;
+  userLabel: { name: string; subtitle: string; initial: string };
 }
 
 export function Sidebar({
   mobileOpen,
   onCloseMobile,
   activeWorkspace,
+  userLabel,
 }: SidebarProps) {
   const pathname = usePathname();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -180,11 +182,11 @@ export function Sidebar({
         {renderNavItem(SETTINGS_NAV_ITEM)}
         <div className="mt-1 flex items-center gap-3 rounded-xl px-3 py-2.5">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-sm font-bold text-accent">
-            A
+            {userLabel.initial}
           </div>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">Admin User</p>
-            <p className="truncate text-xs text-muted">Workspace Owner</p>
+            <p className="truncate text-sm font-semibold">{userLabel.name}</p>
+            <p className="truncate text-xs text-muted">{userLabel.subtitle}</p>
           </div>
         </div>
       </div>
