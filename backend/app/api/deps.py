@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 from fastapi import Depends, Header, HTTPException, Request
 
 from app.core.config import Settings
@@ -17,13 +19,27 @@ def get_auth_service(request: Request) -> AuthService:
 def verify_csrf_origin(request: Request, settings: Settings = Depends(get_settings_dep)) -> None:
     """
     CSRF defense for cookie-authenticated state-changing requests.
-    Checks Origin (or Referer fallback) against ALLOWED_ORIGINS when present.
+    Validates Origin (or Referer origin fallback) against ALLOWED_ORIGINS.
+    When neither header is present on a cookie-authenticated request, requires
+    the custom X-Requested-With header so bare cross-site requests cannot bypass checks.
     """
     if request.method in {"GET", "HEAD", "OPTIONS"}:
         return
+    allowed = {origin.rstrip("/") for origin in settings.allowed_origins}
     origin = request.headers.get("origin")
-    if origin and origin.rstrip("/") not in settings.allowed_origins:
-        raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
+    if origin is not None:
+        if origin.rstrip("/") not in allowed:
+            raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
+        return
+    referer = request.headers.get("referer")
+    if referer is not None:
+        parsed = urlparse(referer)
+        referer_origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/") if parsed.scheme and parsed.netloc else ""
+        if referer_origin not in allowed:
+            raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
+        return
+    if request.cookies.get(settings.session_cookie_name) and not request.headers.get("x-requested-with"):
+        raise HTTPException(status_code=403, detail="CSRF verification header required.")
 
 
 def get_current_session(

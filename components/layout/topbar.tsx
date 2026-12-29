@@ -162,6 +162,7 @@ export function Topbar({
           workspaces={workspaces}
           selectedId={selectedWorkspaceId}
           onSelect={onSelectWorkspace}
+          isAuthenticated={status === "authenticated"}
         />
 
         {/* Theme Toggle */}

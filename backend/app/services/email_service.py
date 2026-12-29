@@ -72,10 +72,31 @@ class EmailService:
         msg["Subject"] = subject
         msg.set_content(body)
 
-        with smtplib.SMTP(self.settings.smtp_host, self.settings.smtp_port, timeout=10) as client:
-            if self.settings.smtp_use_tls:
-                client.starttls()
-            if self.settings.smtp_user:
-                client.login(self.settings.smtp_user, self.settings.smtp_password)
-            client.send_message(msg)
-        return "sent"
+        try:
+            if self.settings.smtp_port == 465:
+                with smtplib.SMTP_SSL(
+                    self.settings.smtp_host, self.settings.smtp_port, timeout=10
+                ) as client:
+                    if self.settings.smtp_user:
+                        client.login(self.settings.smtp_user, self.settings.smtp_password)
+                    client.send_message(msg)
+            else:
+                with smtplib.SMTP(
+                    self.settings.smtp_host, self.settings.smtp_port, timeout=10
+                ) as client:
+                    if self.settings.smtp_use_tls:
+                        client.starttls()
+                    if self.settings.smtp_user:
+                        client.login(self.settings.smtp_user, self.settings.smtp_password)
+                    client.send_message(msg)
+            return "sent"
+        except (smtplib.SMTPException, OSError) as exc:
+            # Never log OTP codes, reset links, or SMTP credentials on failure.
+            logger.error(
+                "SMTP email delivery failed (subject=%r, host=%s, port=%s, error=%s).",
+                subject,
+                self.settings.smtp_host,
+                self.settings.smtp_port,
+                type(exc).__name__,
+            )
+            return "failed"

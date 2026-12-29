@@ -20,12 +20,14 @@ interface WorkspaceSwitcherProps {
   workspaces: WorkspaceOption[];
   selectedId: string;
   onSelect: (id: string) => void;
+  isAuthenticated?: boolean;
 }
 
 export function WorkspaceSwitcher({
   workspaces,
   selectedId,
   onSelect,
+  isAuthenticated = false,
 }: WorkspaceSwitcherProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -133,7 +135,9 @@ export function WorkspaceSwitcher({
             );
           })}
           <p className="mt-1 border-t border-border px-2.5 py-1.5 text-[11px] text-muted">
-            Workspace switching is local preview only.
+            {isAuthenticated
+              ? "Showing workspaces authorized for your account."
+              : "Workspace switching is local preview only."}
           </p>
         </div>
       )}

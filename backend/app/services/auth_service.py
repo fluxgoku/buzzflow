@@ -296,14 +296,12 @@ class AuthService:
         finally:
             self._close_if_needed(conn)
 
-        delivery = "unconfigured"
         if otp_code is not None:
-            delivery = self.email_service.send_verification_otp(
+            self.email_service.send_verification_otp(
                 normalized_email, full_name, otp_code
             )
         return {
             "message": generic_msg,
-            "email_delivery": delivery,
             "cooldown_seconds": self.settings.otp_resend_cooldown_seconds,
         }
 
@@ -467,10 +465,10 @@ class AuthService:
             self._close_if_needed(conn)
 
         reset_url = f"{self.settings.frontend_url}/reset-password?token={raw_reset_token}"
-        delivery = self.email_service.send_password_reset(
+        self.email_service.send_password_reset(
             normalized_email, full_name, reset_url
         )
-        return {"message": generic_msg, "email_delivery": delivery}
+        return {"message": generic_msg}
 
     def reset_password(
         self,

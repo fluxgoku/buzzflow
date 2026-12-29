@@ -47,7 +47,7 @@ class AuthApiTestCase(unittest.TestCase):
         self.app = create_app(self.settings)
         self.email_spy = CapturingEmailService(self.settings)
         self.app.state.auth_service.email_service = self.email_spy
-        self.client = TestClient(self.app)
+        self.client = TestClient(self.app, headers={"X-Requested-With": "BuzzFlow"})
         self.password = "StrongPass!2026"
 
     def _register_user(self, email: str = "alice@buzzflow.test", name: str = "Alice Owner"):
@@ -162,7 +162,7 @@ class AuthApiTestCase(unittest.TestCase):
         self.assertNotIn("password_hash", me.json()["user"])
         self.assertEqual(len(me.json()["workspaces"]), 1)
 
-        logout = self.client.post("/auth/logout")
+        logout = self.client.post("/auth/logout", headers={"X-Requested-With": "BuzzFlow"})
         self.assertEqual(logout.status_code, 200)
         self.assertEqual(self.client.get("/auth/me").status_code, 401)
 
@@ -269,11 +269,66 @@ class AuthApiTestCase(unittest.TestCase):
         denied = self.client.get("/workspaces/active", headers={"X-Workspace-Id": alice_ws})
         self.assertEqual(denied.status_code, 403)
 
-        # Cross-origin CSRF POST rejected
+        # Cross-origin CSRF POST rejected (even with X-Requested-With header)
         csrf = self.client.post(
             "/auth/logout", headers={"Origin": "https://evil.example"}
         )
         self.assertEqual(csrf.status_code, 403)
+
+        # Missing Origin + Referer + X-Requested-With on cookie-authenticated POST rejected
+        bare_client = TestClient(self.app, cookies=self.client.cookies)
+        bare_csrf = bare_client.post("/auth/logout")
+        self.assertEqual(bare_csrf.status_code, 403)
+
+        # Cross-origin Referer rejected
+        bad_referer = self.client.post(
+            "/auth/logout", headers={"Referer": "https://evil.example/form"}
+        )
+        self.assertEqual(bad_referer.status_code, 403)
+
+        # Allowed Referer accepted
+        good_referer = self.client.post(
+            "/auth/logout", headers={"Referer": "http://localhost:3000/"}
+        )
+        self.assertEqual(good_referer.status_code, 200)
+
+    def test_enumeration_safe_forgot_and_resend_and_smtp_failure(self) -> None:
+        self._register_user()
+        self.app.state.auth_service.email_service = EmailService(self.settings)
+
+        # Resend OTP unknown vs known (after cooldown) return identical body
+        conn = self.app.state.db.connect()
+        past = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat()
+        conn.execute("UPDATE email_otps SET created_at = ?", (past,))
+        conn.commit()
+        unk_resend = self.client.post("/auth/resend-otp", json={"email": "nobody@buzzflow.test"})
+        knw_resend = self.client.post("/auth/resend-otp", json={"email": "alice@buzzflow.test"})
+        self.assertEqual(unk_resend.json(), knw_resend.json())
+        self.assertIsNone(knw_resend.json()["email_delivery"])
+
+        # Forgot password unknown vs known return identical body
+        unk_forgot = self.client.post("/auth/forgot-password", json={"email": "nobody@buzzflow.test"})
+        knw_forgot = self.client.post("/auth/forgot-password", json={"email": "alice@buzzflow.test"})
+        self.assertEqual(unk_forgot.json(), knw_forgot.json())
+        self.assertIsNone(knw_forgot.json()["email_delivery"])
+
+        # SMTP connection failure returns "failed" safely without crashing
+        bad_smtp_settings = Settings(
+            environment="testing",
+            database_path=":memory:",
+            auth_secret_key="test-secret-key-for-hmac-only-32bytes!",
+            smtp_host="127.0.0.1",
+            smtp_port=1,
+            smtp_use_tls=False,
+        )
+        bad_svc = EmailService(bad_smtp_settings)
+        self.assertEqual(bad_svc.send_verification_otp("a@b.test", "A", "123456"), "failed")
+
+    def test_production_requires_auth_secret_key(self) -> None:
+        with self.assertRaises(ValueError):
+            Settings(environment="production", auth_secret_key="")
+        ok = Settings(environment="production", auth_secret_key="a-real-production-secret-key")
+        self.assertTrue(ok.session_cookie_secure)
 
 
 if __name__ == "__main__":

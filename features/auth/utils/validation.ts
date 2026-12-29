@@ -46,7 +46,25 @@ export function getPasswordPolicyError(password: string): string | null {
 export function sanitizeRedirectPath(nextPath: string | null | undefined): string {
   if (!nextPath) return "/";
   const trimmed = nextPath.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) {
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    /[\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    return "/";
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed, "http://buzzflow.local");
+  } catch {
+    return "/";
+  }
+  if (parsed.origin !== "http://buzzflow.local") {
+    return "/";
+  }
+  const normalizedPathname = parsed.pathname;
+  if (normalizedPathname.startsWith("//") || normalizedPathname.toLowerCase().includes("%2f%2f")) {
     return "/";
   }
   const authPrefixes = [
@@ -56,9 +74,12 @@ export function sanitizeRedirectPath(nextPath: string | null | undefined): strin
     "/forgot-password",
     "/reset-password",
   ];
-  const pathname = trimmed.split("?")[0] ?? "/";
-  if (authPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+  if (
+    authPrefixes.some(
+      (prefix) => normalizedPathname === prefix || normalizedPathname.startsWith(`${prefix}/`)
+    )
+  ) {
     return "/";
   }
-  return trimmed;
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }

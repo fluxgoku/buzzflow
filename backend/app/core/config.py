@@ -40,17 +40,27 @@ class Settings:
 
     # Secret pepper used for HMAC-SHA256 hashing of OTP codes.
     # Ephemeral fallback is ONLY for local development/tests; production must set AUTH_SECRET_KEY.
-    auth_secret_key: str = field(
-        default_factory=lambda: os.getenv("AUTH_SECRET_KEY") or secrets.token_urlsafe(32)
-    )
+    auth_secret_key: str = field(default_factory=lambda: os.getenv("AUTH_SECRET_KEY", ""))
+
+    def __post_init__(self) -> None:
+        if self.session_cookie_secure is None:
+            object.__setattr__(self, "session_cookie_secure", self.environment == "production")
+        if self.environment == "production":
+            if len(self.auth_secret_key) < 16:
+                raise ValueError(
+                    "AUTH_SECRET_KEY must be set to at least 16 characters in production."
+                )
+        elif not self.auth_secret_key:
+            object.__setattr__(self, "auth_secret_key", secrets.token_urlsafe(32))
 
     session_cookie_name: str = field(
         default_factory=lambda: os.getenv("SESSION_COOKIE_NAME", "buzzflow_session")
     )
-    session_cookie_secure: bool = field(
-        default_factory=lambda: _parse_bool(
-            os.getenv("SESSION_COOKIE_SECURE"),
-            default=os.getenv("APP_ENV", "development") == "production",
+    session_cookie_secure: bool | None = field(
+        default_factory=lambda: (
+            _parse_bool(os.getenv("SESSION_COOKIE_SECURE"))
+            if os.getenv("SESSION_COOKIE_SECURE") is not None
+            else None
         )
     )
     session_cookie_samesite: str = field(
