@@ -67,7 +67,7 @@ export const EMPTY_MEETING_FORM = {
 };
 
 export function useMeetings() {
-  const { customers, meetings, addMeeting, updateMeeting, deleteMeeting } =
+  const { customers, meetings, isMutating, addMeeting, updateMeeting, deleteMeeting } =
     useBuzzFlowData();
   const { showToast } = useToast();
 
@@ -174,7 +174,8 @@ export function useMeetings() {
     }));
   };
 
-  const submitForm = (): boolean => {
+  const submitForm = async (): Promise<boolean> => {
+    if (isMutating) return false;
     setFormError(null);
 
     if (!form.title.trim()) {
@@ -218,13 +219,23 @@ export function useMeetings() {
       status: form.status,
     };
 
-    if (editingId !== null) {
-      updateMeeting(editingId, payload);
-      showToast(`Meeting "${payload.title}" updated.`, "success");
-    } else {
-      addMeeting(payload);
-      showToast(`Meeting "${payload.title}" scheduled.`, "success");
+    const result =
+      editingId !== null
+        ? await updateMeeting(editingId, payload)
+        : await addMeeting(payload);
+
+    if (!result.ok) {
+      setFormError(result.error);
+      showToast(result.error, "error");
+      return false;
     }
+
+    showToast(
+      editingId !== null
+        ? `Meeting "${payload.title}" updated.`
+        : `Meeting "${payload.title}" scheduled.`,
+      "success"
+    );
 
     setShowForm(false);
     setEditingId(null);
@@ -252,10 +263,14 @@ export function useMeetings() {
     }
   };
 
-  const confirmDelete = () => {
-    if (!deleteTarget) return;
-    deleteMeeting(deleteTarget.id);
-    showToast(`Meeting "${deleteTarget.title}" deleted.`, "success");
+  const confirmDelete = async () => {
+    if (!deleteTarget || isMutating) return;
+    const result = await deleteMeeting(deleteTarget.id);
+    if (!result.ok) {
+      showToast(result.error, "error");
+    } else {
+      showToast(`Meeting "${deleteTarget.title}" deleted.`, "success");
+    }
     setDeleteTarget(null);
   };
 

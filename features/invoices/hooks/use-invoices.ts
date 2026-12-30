@@ -64,7 +64,7 @@ export function createEmptyInvoiceForm(): InvoiceFormState {
 }
 
 export function useInvoices() {
-  const { customers, invoices, payments, addInvoice, updateInvoice, deleteInvoice } =
+  const { customers, invoices, payments, isMutating, addInvoice, updateInvoice, deleteInvoice } =
     useBuzzFlowData();
   const { showToast } = useToast();
   const todayIso = useSyncExternalStore(noopSubscribe, getTodayIsoLocal, getServerToday);
@@ -191,7 +191,8 @@ export function useInvoices() {
     }));
   };
 
-  const submitForm = (): boolean => {
+  const submitForm = async (): Promise<boolean> => {
+    if (isMutating) return false;
     setFormError(null);
     const selectedCustomer = customers.find(
       (customer) => String(customer.id) === form.customerId
@@ -269,11 +270,21 @@ export function useInvoices() {
     };
 
     if (editingId !== null) {
-      updateInvoice(editingId, payload);
+      const result = await updateInvoice(editingId, payload);
+      if (!result.ok) {
+        setFormError(result.error);
+        showToast(result.error, "error");
+        return false;
+      }
       showToast("Invoice updated.", "success");
     } else {
-      const created = addInvoice(payload);
-      showToast(`Invoice ${created.invoiceNo} created.`, "success");
+      const result = await addInvoice(payload);
+      if (!result.ok) {
+        setFormError(result.error);
+        showToast(result.error, "error");
+        return false;
+      }
+      showToast(`Invoice ${result.data.invoiceNo} created.`, "success");
     }
 
     setShowForm(false);
@@ -293,9 +304,9 @@ export function useInvoices() {
     setDeleteTarget(invoice);
   };
 
-  const confirmDelete = () => {
-    if (!deleteTarget) return;
-    const result = deleteInvoice(deleteTarget.id);
+  const confirmDelete = async () => {
+    if (!deleteTarget || isMutating) return;
+    const result = await deleteInvoice(deleteTarget.id);
     if (!result.ok) {
       setBlockedReason(result.error);
       showToast(result.error, "error");

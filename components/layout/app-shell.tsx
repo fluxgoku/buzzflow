@@ -2,6 +2,7 @@
 
 import { Suspense, useMemo, useState, type ReactNode } from "react";
 import { useAuth } from "@/features/auth/hooks/use-auth";
+import { useBuzzFlowData } from "@/components/providers/buzzflow-data-provider";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
 import { PREVIEW_WORKSPACES, type WorkspaceOption } from "./workspace-switcher";
@@ -14,6 +15,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     activeWorkspaceId: authWorkspaceId,
     selectWorkspace: selectAuthWorkspace,
   } = useAuth();
+  const { dataMode, isLoading, loadError, refreshData } = useBuzzFlowData();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [previewWorkspaceId, setPreviewWorkspaceId] = useState(
@@ -95,7 +97,32 @@ export function AppShell({ children }: { children: ReactNode }) {
             userLabel={currentUserLabel}
           />
         </Suspense>
-        <main className="min-w-0 flex-1">{children}</main>
+        <main className="min-w-0 flex-1">
+          {dataMode === "api" && isLoading && (
+            <div
+              role="status"
+              className="mx-4 mt-4 rounded-xl border border-border bg-surface-subtle px-4 py-2.5 text-xs font-medium text-muted sm:mx-6 md:mx-9"
+            >
+              Syncing workspace data from server...
+            </div>
+          )}
+          {dataMode === "api" && loadError && !isLoading && (
+            <div
+              role="alert"
+              className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-4 py-2.5 text-xs font-medium text-danger-fg sm:mx-6 md:mx-9"
+            >
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => void refreshData()}
+                className="rounded-lg border border-danger-border bg-surface px-2.5 py-1 font-semibold text-foreground transition hover:bg-surface-muted"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

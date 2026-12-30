@@ -29,6 +29,7 @@ export function useCustomers() {
     payments,
     meetings,
     tasks,
+    isMutating,
     addCustomer,
     updateCustomer,
     deleteCustomer,
@@ -93,7 +94,8 @@ export function useCustomers() {
     setShowForm(true);
   };
 
-  const submitForm = (): boolean => {
+  const submitForm = async (): Promise<boolean> => {
+    if (isMutating) return false;
     setFormError(null);
 
     if (!form.name.trim() || !form.email.trim() || !form.phone.trim() || !form.company.trim()) {
@@ -121,13 +123,23 @@ export function useCustomers() {
       status: form.status,
     };
 
-    if (editingId !== null) {
-      updateCustomer(editingId, payload);
-      showToast(`Customer "${payload.name}" updated.`, "success");
-    } else {
-      addCustomer(payload);
-      showToast(`Customer "${payload.name}" added.`, "success");
+    const result =
+      editingId !== null
+        ? await updateCustomer(editingId, payload)
+        : await addCustomer(payload);
+
+    if (!result.ok) {
+      setFormError(result.error);
+      showToast(result.error, "error");
+      return false;
     }
+
+    showToast(
+      editingId !== null
+        ? `Customer "${payload.name}" updated.`
+        : `Customer "${payload.name}" added.`,
+      "success"
+    );
 
     setShowForm(false);
     setEditingId(null);
@@ -151,9 +163,9 @@ export function useCustomers() {
     setDeleteTarget(customer);
   };
 
-  const confirmDelete = () => {
-    if (!deleteTarget) return;
-    const result = deleteCustomer(deleteTarget.id);
+  const confirmDelete = async () => {
+    if (!deleteTarget || isMutating) return;
+    const result = await deleteCustomer(deleteTarget.id);
     if (!result.ok) {
       setBlockedReason(result.error);
       showToast(result.error, "error");

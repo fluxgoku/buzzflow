@@ -10,17 +10,21 @@ Local dev/tests currently run against the identical SQLite schema in
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
+    Numeric,
     String,
+    Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -114,3 +118,227 @@ class PasswordResetToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Step 7 Core Business Models (strictly workspace-scoped)
+# ---------------------------------------------------------------------------
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "email", name="uq_customers_workspace_email"),
+        CheckConstraint("status IN ('Active', 'Inactive')", name="ck_customers_status"),
+        Index("idx_customers_workspace_status", "workspace_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    created_by_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    phone: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    company: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    address: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="Active", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class Invoice(Base):
+    __tablename__ = "invoices"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "invoice_number", name="uq_invoices_workspace_number"),
+        CheckConstraint(
+            "status IN ('Draft', 'Pending', 'Partially Paid', 'Paid', 'Overdue')",
+            name="ck_invoices_status",
+        ),
+        CheckConstraint("subtotal >= 0", name="ck_invoices_subtotal_nonneg"),
+        CheckConstraint("discount >= 0", name="ck_invoices_discount_nonneg"),
+        CheckConstraint("tax >= 0", name="ck_invoices_tax_nonneg"),
+        CheckConstraint("total >= 0", name="ck_invoices_total_nonneg"),
+        CheckConstraint("tax_rate >= 0 AND tax_rate <= 100", name="ck_invoices_tax_rate_range"),
+        Index("idx_invoices_workspace_status", "workspace_id", "status"),
+        Index("idx_invoices_workspace_customer", "workspace_id", "customer_id"),
+        Index("idx_invoices_workspace_due_date", "workspace_id", "due_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    customer_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_by_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    invoice_number: Mapped[str] = mapped_column(String(40), nullable=False)
+    issue_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    due_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="Pending", nullable=False)
+    subtotal: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    tax_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
+    tax: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    discount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    total: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    line_items: Mapped[list[InvoiceLineItem]] = relationship(
+        "InvoiceLineItem",
+        back_populates="invoice",
+        cascade="all, delete-orphan",
+        order_by="InvoiceLineItem.sort_order",
+    )
+
+
+class InvoiceLineItem(Base):
+    __tablename__ = "invoice_line_items"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_line_items_quantity_pos"),
+        CheckConstraint("unit_price >= 0", name="ck_line_items_unit_price_nonneg"),
+        CheckConstraint("line_total >= 0", name="ck_line_items_total_nonneg"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    invoice_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("invoices.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    line_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
+    invoice: Mapped[Invoice] = relationship("Invoice", back_populates="line_items")
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "payment_number", name="uq_payments_workspace_number"),
+        CheckConstraint("amount > 0", name="ck_payments_amount_pos"),
+        CheckConstraint(
+            "payment_method IN ('UPI', 'Cash', 'Bank Transfer', 'Card')",
+            name="ck_payments_method",
+        ),
+        CheckConstraint("status IN ('Paid', 'Pending')", name="ck_payments_status"),
+        Index("idx_payments_workspace_invoice", "workspace_id", "invoice_id"),
+        Index("idx_payments_workspace_date", "workspace_id", "payment_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    invoice_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("invoices.id", ondelete="RESTRICT"), nullable=False
+    )
+    customer_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_by_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    payment_number: Mapped[str] = mapped_column(String(40), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    payment_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    payment_method: Mapped[str] = mapped_column(String(30), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="Paid", nullable=False)
+    reference: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class Meeting(Base):
+    __tablename__ = "meetings"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('Upcoming', 'Completed', 'Cancelled')",
+            name="ck_meetings_status",
+        ),
+        CheckConstraint(
+            "platform IN ('Google Meet', 'Zoom', 'Microsoft Teams', 'In Person', 'Other')",
+            name="ck_meetings_platform",
+        ),
+        CheckConstraint(
+            "meeting_type IN ('Client Call', 'Review', 'Onboarding', 'Strategy', 'Other')",
+            name="ck_meetings_type",
+        ),
+        Index("idx_meetings_workspace_date", "workspace_id", "meeting_date"),
+        Index("idx_meetings_workspace_customer", "workspace_id", "customer_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    customer_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("customers.id", ondelete="RESTRICT"), nullable=True
+    )
+    created_by_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    meeting_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    start_time: Mapped[str] = mapped_column(String(5), nullable=False)
+    end_time: Mapped[str] = mapped_column(String(5), nullable=False)
+    location: Mapped[str] = mapped_column(String(160), default="Online", nullable=False)
+    platform: Mapped[str] = mapped_column(String(40), default="Google Meet", nullable=False)
+    meeting_type: Mapped[str] = mapped_column(String(40), default="Client Call", nullable=False)
+    meeting_link: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="Upcoming", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    __table_args__ = (
+        CheckConstraint(
+            "priority IN ('Low', 'Medium', 'High', 'Urgent')",
+            name="ck_tasks_priority",
+        ),
+        CheckConstraint(
+            "status IN ('To Do', 'In Progress', 'Completed')",
+            name="ck_tasks_status",
+        ),
+        CheckConstraint(
+            "source IN ('Manual', 'Automated')",
+            name="ck_tasks_source",
+        ),
+        Index("idx_tasks_workspace_status_priority", "workspace_id", "status", "priority"),
+        Index("idx_tasks_workspace_due_date", "workspace_id", "due_date"),
+        Index("idx_tasks_workspace_customer", "workspace_id", "customer_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    customer_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("customers.id", ondelete="RESTRICT"), nullable=True
+    )
+    created_by_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    assignee: Mapped[str] = mapped_column(String(120), default="You", nullable=False)
+    due_date: Mapped[str] = mapped_column(String(10), default="", nullable=False)
+    priority: Mapped[str] = mapped_column(String(20), default="Medium", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="To Do", nullable=False)
+    source: Mapped[str] = mapped_column(String(20), default="Manual", nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

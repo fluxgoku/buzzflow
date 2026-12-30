@@ -16,6 +16,10 @@ def get_auth_service(request: Request) -> AuthService:
     return request.app.state.auth_service
 
 
+def get_business_service(request: Request):
+    return request.app.state.business_service
+
+
 def verify_csrf_origin(request: Request, settings: Settings = Depends(get_settings_dep)) -> None:
     """
     CSRF defense for cookie-authenticated state-changing requests.

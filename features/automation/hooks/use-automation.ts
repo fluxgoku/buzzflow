@@ -255,7 +255,7 @@ export function useAutomation() {
   const approveItem = (item: AutomationApprovalItem, createTask: boolean) => {
     if (createTask) {
       const matchedCustomer = customers.find((c) => c.name === item.customerName);
-      addTask({
+      void addTask({
         title: item.suggestedTaskTitle,
         description: item.previewMessage,
         customerId: matchedCustomer?.id,

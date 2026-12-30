@@ -3,11 +3,13 @@ from __future__ import annotations
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, workspaces
+from app.api.routes import auth, customers, invoices, meetings, payments, tasks, workspaces
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import SlidingWindowRateLimiter
+from app.db.business_db import BusinessDatabase
 from app.db.connection import Database
 from app.services.auth_service import AuthService
+from app.services.business_service import BusinessService
 from app.services.email_service import EmailService
 
 
@@ -24,14 +26,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         db = PostgresDatabase(resolved_settings.database_url)
         auth_service = SqlAlchemyAuthService(db, resolved_settings, email_service)
+        business_db = BusinessDatabase(resolved_settings, existing_engine=db.engine)
         db_mode = "postgresql" if resolved_settings.database_url.startswith("postgres") else "sqlalchemy"
     else:
         db = Database(resolved_settings.database_path)
         auth_service = AuthService(db, resolved_settings, email_service)
+        business_db = BusinessDatabase(resolved_settings)
         db_mode = "sqlite"
 
     app.state.settings = resolved_settings
     app.state.db = db
+    app.state.business_db = business_db
+    app.state.business_service = BusinessService(business_db)
     app.state.rate_limiter = SlidingWindowRateLimiter()
     app.state.auth_service = auth_service
 
@@ -57,6 +63,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(workspaces.router)
+    app.include_router(customers.router)
+    app.include_router(invoices.router)
+    app.include_router(payments.router)
+    app.include_router(meetings.router)
+    app.include_router(tasks.router)
     return app
 
 

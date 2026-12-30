@@ -21,7 +21,7 @@ export const EMPTY_PAYMENT_FORM = {
 };
 
 export function usePayments() {
-  const { customers, invoices, payments, addPayment, updatePayment, deletePayment } =
+  const { customers, invoices, payments, isMutating, addPayment, updatePayment, deletePayment } =
     useBuzzFlowData();
   const { showToast } = useToast();
 
@@ -135,7 +135,8 @@ export function usePayments() {
     }));
   };
 
-  const submitForm = (): boolean => {
+  const submitForm = async (): Promise<boolean> => {
+    if (isMutating) return false;
     setFormError(null);
     const invoice = invoices.find((inv) => String(inv.id) === form.invoiceId);
     const customer =
@@ -162,11 +163,12 @@ export function usePayments() {
 
     const result =
       editingId !== null
-        ? updatePayment(editingId, payload)
-        : addPayment(payload);
+        ? await updatePayment(editingId, payload)
+        : await addPayment(payload);
 
     if (!result.ok) {
       setFormError(result.error);
+      showToast(result.error, "error");
       return false;
     }
 
@@ -182,10 +184,14 @@ export function usePayments() {
     return true;
   };
 
-  const confirmDelete = () => {
-    if (!deleteTarget) return;
-    deletePayment(deleteTarget.id);
-    showToast(`Payment ${deleteTarget.paymentId} deleted.`, "success");
+  const confirmDelete = async () => {
+    if (!deleteTarget || isMutating) return;
+    const result = await deletePayment(deleteTarget.id);
+    if (!result.ok) {
+      showToast(result.error, "error");
+    } else {
+      showToast(`Payment ${deleteTarget.paymentId} deleted.`, "success");
+    }
     setDeleteTarget(null);
   };
 

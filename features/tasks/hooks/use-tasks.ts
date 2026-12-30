@@ -33,7 +33,7 @@ export const EMPTY_TASK_FORM = {
 };
 
 export function useTasks() {
-  const { customers, tasks, addTask, updateTask, updateTaskStatus, deleteTask } =
+  const { customers, tasks, isMutating, addTask, updateTask, updateTaskStatus, deleteTask } =
     useBuzzFlowData();
   const { showToast } = useToast();
 
@@ -127,7 +127,8 @@ export function useTasks() {
     }));
   };
 
-  const submitForm = (): boolean => {
+  const submitForm = async (): Promise<boolean> => {
+    if (isMutating) return false;
     setFormError(null);
     if (!form.title.trim()) {
       setFormError("Task title is required.");
@@ -147,13 +148,23 @@ export function useTasks() {
       source: form.source,
     };
 
-    if (editingId !== null) {
-      updateTask(editingId, payload);
-      showToast(`Task "${payload.title}" updated.`, "success");
-    } else {
-      addTask(payload);
-      showToast(`Task "${payload.title}" created.`, "success");
+    const result =
+      editingId !== null
+        ? await updateTask(editingId, payload)
+        : await addTask(payload);
+
+    if (!result.ok) {
+      setFormError(result.error);
+      showToast(result.error, "error");
+      return false;
     }
+
+    showToast(
+      editingId !== null
+        ? `Task "${payload.title}" updated.`
+        : `Task "${payload.title}" created.`,
+      "success"
+    );
 
     setShowForm(false);
     setEditingId(null);
@@ -161,18 +172,27 @@ export function useTasks() {
     return true;
   };
 
-  const moveTaskStatus = (id: EntityId, status: TaskStatus) => {
-    updateTaskStatus(id, status);
+  const moveTaskStatus = async (id: EntityId, status: TaskStatus) => {
+    if (isMutating) return;
+    const result = await updateTaskStatus(id, status);
+    if (!result.ok) {
+      showToast(result.error, "error");
+      return;
+    }
     showToast(
       status === "Completed" ? "Task marked complete." : `Task moved to ${status}.`,
       "success"
     );
   };
 
-  const confirmDelete = () => {
-    if (!deleteTarget) return;
-    deleteTask(deleteTarget.id);
-    showToast(`Task "${deleteTarget.title}" deleted.`, "success");
+  const confirmDelete = async () => {
+    if (!deleteTarget || isMutating) return;
+    const result = await deleteTask(deleteTarget.id);
+    if (!result.ok) {
+      showToast(result.error, "error");
+    } else {
+      showToast(`Task "${deleteTarget.title}" deleted.`, "success");
+    }
     setDeleteTarget(null);
   };
 
