@@ -26,6 +26,8 @@ function getActiveMeta(pathname: string) {
 
 interface TopbarProps {
   onOpenMobileMenu: () => void;
+  desktopSidebarOpen: boolean;
+  onToggleDesktopSidebar: () => void;
   workspaces: WorkspaceOption[];
   selectedWorkspaceId: string;
   onSelectWorkspace: (id: string) => void;
@@ -34,6 +36,8 @@ interface TopbarProps {
 
 export function Topbar({
   onOpenMobileMenu,
+  desktopSidebarOpen,
+  onToggleDesktopSidebar,
   workspaces,
   selectedWorkspaceId,
   onSelectWorkspace,
@@ -143,9 +147,17 @@ export function Topbar({
       <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
-          onClick={onOpenMobileMenu}
-          aria-label="Open navigation menu"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border text-muted transition hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+          onClick={() => {
+            if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) {
+              onToggleDesktopSidebar();
+            } else {
+              onOpenMobileMenu();
+            }
+          }}
+          aria-label={desktopSidebarOpen ? "Hide sidebar" : "Show sidebar"}
+          aria-expanded={desktopSidebarOpen}
+          title={desktopSidebarOpen ? "Hide sidebar" : "Show sidebar"}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border text-muted transition hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <MenuIcon className="h-5 w-5" />
         </button>

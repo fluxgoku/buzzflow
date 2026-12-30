@@ -21,6 +21,7 @@ function isRouteActive(pathname: string, href: string) {
 interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  desktopOpen: boolean;
   activeWorkspace: WorkspaceOption;
   userLabel: { name: string; subtitle: string; initial: string };
 }
@@ -28,6 +29,7 @@ interface SidebarProps {
 export function Sidebar({
   mobileOpen,
   onCloseMobile,
+  desktopOpen,
   activeWorkspace,
   userLabel,
 }: SidebarProps) {
@@ -195,8 +197,16 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop fixed sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-20 hidden w-[245px] border-r border-border md:block">
+      {/* Desktop collapsible sidebar */}
+      <aside
+        aria-hidden={!desktopOpen}
+        className={cn(
+          "fixed inset-y-0 left-0 z-20 hidden w-[245px] border-r border-border transition-transform duration-200 ease-in-out md:block",
+          desktopOpen
+            ? "md:translate-x-0 md:visible"
+            : "md:-translate-x-full md:invisible md:pointer-events-none"
+        )}
+      >
         {sidebarContent(false)}
       </aside>
 

@@ -3,6 +3,16 @@ from __future__ import annotations
 import os
 import secrets
 from dataclasses import dataclass, field
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+
+    _REPO_ROOT = Path(__file__).resolve().parents[3]
+    load_dotenv(_REPO_ROOT / ".env.local", override=False)
+    load_dotenv(_REPO_ROOT / ".env", override=False)
+except ImportError:
+    pass
 
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:

@@ -36,24 +36,24 @@ This document describes the authentication architecture implemented across the N
 Tables: `users`, `workspaces`, `workspace_members`, `auth_sessions`, `email_otps`, `password_reset_tokens`.
 
 - **Local zero-install dev DB:** `backend/app/db/connection.py` uses Python stdlib `sqlite3` with foreign keys enabled so the FastAPI service and tests run immediately without extra pip installs.
-- **PostgreSQL + SQLAlchemy + Alembic:** Production-equivalent models and migration are authored in:
+- **PostgreSQL + SQLAlchemy + Alembic:** Production-equivalent models, Alembic config, and SQLAlchemy 2.0 runtime service are implemented in:
   - `backend/app/models/sqlalchemy_models.py`
-  - `backend/alembic/versions/0001_initial_auth_and_workspaces.py`
-  - **Status (Step 6.1):** **BLOCKED / Not yet executed.** Locally, `psycopg2==2.9.11` is installed, but `sqlalchemy`, `alembic`, `psycopg` (v3), `pydantic-settings`, `python-dotenv`, and `pytest` are **not installed** (and packages were not installed without approval). `alembic.ini`, `backend/alembic/env.py`, and `backend/alembic/script.py.mako` are not yet present, `DATABASE_URL` is not yet wired into a SQLAlchemy runtime repository, and no PostgreSQL server or running Docker daemon was available locally.
-  - **Note on migration cleanliness:** `0001_initial_auth_and_workspaces.py` declares both `unique=True` and explicit `create_index(..., unique=True)` on `users.email`, `auth_sessions.token_hash`, and `password_reset_tokens.token_hash` — clean up redundant unique indexes before running against PostgreSQL.
+  - `backend/app/services/sqlalchemy_auth_service.py` (selected automatically in `main.py` when `DATABASE_URL` is set; SQLite stays the fallback when unset)
+  - `backend/alembic.ini`, `backend/alembic/env.py`, `backend/alembic/script.py.mako`
+  - `backend/alembic/versions/0001_initial_auth_and_workspaces.py` (redundant unique indexes removed)
+  - **Installed & smoke-tested (SQLite):** `sqlalchemy==2.1.10`, `alembic==1.20.1`, `psycopg[binary]==3.3.11`, `pydantic-settings==2.16.4`, `python-dotenv==1.2.5`, `pytest==9.2.0`. Alembic `upgrade head → downgrade base → upgrade head` and `test_sqlalchemy_auth.py` pass via SQLite.
+  - **Status (Step 6.1):** **BLOCKED on live PostgreSQL execution** — Docker Desktop / PostgreSQL server is not yet running locally, so migrations and ORM tests have **not** yet executed against PostgreSQL.
 
-### Preparing PostgreSQL & Running Migrations (Once Approved & Provisioned)
+### Running Migrations Against PostgreSQL (Once Docker/Postgres Is Running)
 
 ```powershell
-# 1. Install PostgreSQL / Alembic dependencies in your venv
-pip install "sqlalchemy>=2.0.30" "alembic>=1.13.0" "psycopg[binary]>=3.2.0" "pydantic-settings>=2.4.0" "python-dotenv>=1.0.1" "pytest>=8.2.0"
+# 1. Start PostgreSQL (e.g. Docker container) and set DATABASE_URL in .env.local:
+#    DATABASE_URL=postgresql+psycopg://buzzflow:buzzflow_dev@localhost:5432/buzzflow
 
-# 2. Initialize Alembic config (env.py pointing to app.models.sqlalchemy_models.Base.metadata)
-#    and add alembic.ini + wire DATABASE_URL in backend/app/db/connection.py.
-
-# 3. Set DATABASE_URL and run migration
-$env:DATABASE_URL="postgresql+psycopg://USER:PASSWORD@HOST:5432/buzzflow"
-alembic upgrade head
+# 2. Run Alembic migration from backend/
+Push-Location backend
+python -m alembic -c alembic.ini upgrade head
+Pop-Location
 ```
 
 ## 4. Email Delivery & SMTP Setup
@@ -119,19 +119,20 @@ npm run build
 
 | Check | Result | Notes |
 |---|---|---|
-| Backend unit & security suite (`backend/tests/test_auth.py`) | **PASS (11/11)** | Includes Argon2id, OTP expiry/lockout/cooldown, cookie flags, logout/reset invalidation, workspace isolation, CSRF (`Origin`, `Referer`, missing-header), enumeration safety, SMTP failure handling, and prod secret enforcement |
+| Backend pytest suite (`test_auth.py` + `test_sqlalchemy_auth.py`) | **PASS (12/12)** | Covers both SQLite stdlib adapter and SQLAlchemy 2.0 ORM (`Base.metadata`, unique email, FK cascade delete, CSRF, enumeration safety, SMTP failure handling, prod secret check) |
+| Alembic migration smoke test (SQLite) | **PASS** | `upgrade head → current → downgrade base → upgrade head` clean |
 | Live HTTP integration (`localhost:3000` + `localhost:8000`) | **PASS (49/49)** | Unauth redirects (8 routes), auth pages (5 routes), open-redirect param check, CORS preflight, register, unverified login 403, invalid creds 401, OTP resend 429, OTP verify & reuse, cookie persistence, authorized/unauthorized workspace checks, CSRF rejections, logout invalidation, forgot/reset password & session revocation |
 | Open-redirect vector test (`sanitizeRedirectPath`) | **PASS (13/13)** | Blocks external URLs, `//`, `\`, control chars (`\t`, `\r`, `\n`), `%2f%2f`, and `/foo/../login` traversal |
-| Frontend `tsc --noEmit` / `eslint` / `next build` | **PASS** | Next.js 16.5.3 Turbopack compiled 18/18 routes + Proxy (`build` requires network access for Google Fonts `Geist`) |
+| Frontend `tsc --noEmit` / `eslint` / `next build` | **PASS** | Next.js 16.5.3 Turbopack compiled 18/18 routes + Proxy (`tsc` + `eslint` also re-verified after collapsible desktop sidebar changes) |
 | Interactive Chrome browser UI E2E | **BLOCKED** | Chrome remote debugging (`DevToolsActivePort`) not available in this environment |
-| PostgreSQL + Alembic migration | **BLOCKED** | No Postgres server / Docker daemon running; `sqlalchemy`/`alembic`/`psycopg` not installed; `alembic.ini` & `env.py` missing; runtime DB still SQLite |
-| Live SMTP delivery | **BLOCKED** | No `SMTP_HOST` or SMTP credentials configured |
+| Live PostgreSQL migration & test execution | **BLOCKED** | Docker Desktop / PostgreSQL server not running locally |
+| Live SMTP delivery | **BLOCKED** | No `SMTP_HOST` or SMTP credentials configured in `.env.local` |
 
 ## 7. Known Limitations
 
-- **Not yet production-ready** until PostgreSQL runtime + Alembic execution, live SMTP/worker delivery, Redis rate limiting, and interactive browser E2E testing are completed.
+- **Not yet production-ready** until PostgreSQL execution, live SMTP/worker delivery, Redis rate limiting, and interactive browser E2E testing are completed.
 - Business data pages (`/customers`, `/invoices`, `/payments`, `/meetings`, `/tasks`, `/analytics`, `/automation`) still use client-side mock data until their FastAPI CRUD endpoints are built.
-- PostgreSQL/Alembic migration has not been executed yet (`sqlalchemy`, `alembic`, `psycopg`, `pydantic-settings`, `python-dotenv`, `pytest` are not installed; runtime adapter is SQLite-only).
+- PostgreSQL migration & ORM tests have only been smoke-tested on SQLite so far; live PostgreSQL execution is pending Docker/Postgres startup.
 - Rate limiting uses a single-process in-memory sliding window (`backend/app/core/rate_limit.py`); replace with Redis when deploying multi-worker production.
 - SMTP email delivery has not been tested against a live email provider.
 - Duplicate-email responses on `POST /auth/register` (`409`) and already-verified responses on `POST /auth/verify-email` (`200`) remain intentional UX tradeoffs that reveal account existence to callers.

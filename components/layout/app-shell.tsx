@@ -15,6 +15,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     selectWorkspace: selectAuthWorkspace,
   } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [previewWorkspaceId, setPreviewWorkspaceId] = useState(
     PREVIEW_WORKSPACES[0].id
   );
@@ -68,12 +69,17 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Sidebar
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
+          desktopOpen={desktopSidebarOpen}
           activeWorkspace={activeWorkspace}
           userLabel={currentUserLabel}
         />
       </Suspense>
 
-      <div className="flex min-h-screen min-w-0 flex-col md:pl-[245px]">
+      <div
+        className={`flex min-h-screen min-w-0 flex-col transition-[padding] duration-200 ease-in-out ${
+          desktopSidebarOpen ? "md:pl-[245px]" : "md:pl-0"
+        }`}
+      >
         <Suspense
           fallback={
             <header className="sticky top-0 z-10 h-[72px] border-b border-border bg-surface/95" />
@@ -81,6 +87,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         >
           <Topbar
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            desktopSidebarOpen={desktopSidebarOpen}
+            onToggleDesktopSidebar={() => setDesktopSidebarOpen((open) => !open)}
             workspaces={workspaces}
             selectedWorkspaceId={selectedWorkspaceId}
             onSelectWorkspace={handleSelectWorkspace}

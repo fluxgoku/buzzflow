@@ -15,12 +15,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
     app = FastAPI(title=resolved_settings.app_name, version="0.1.0")
 
-    db = Database(resolved_settings.database_path)
     email_service = EmailService(resolved_settings)
+    if resolved_settings.database_url:
+        from app.services.sqlalchemy_auth_service import (
+            PostgresDatabase,
+            SqlAlchemyAuthService,
+        )
+
+        db = PostgresDatabase(resolved_settings.database_url)
+        auth_service = SqlAlchemyAuthService(db, resolved_settings, email_service)
+        db_mode = "postgresql" if resolved_settings.database_url.startswith("postgres") else "sqlalchemy"
+    else:
+        db = Database(resolved_settings.database_path)
+        auth_service = AuthService(db, resolved_settings, email_service)
+        db_mode = "sqlite"
+
     app.state.settings = resolved_settings
     app.state.db = db
     app.state.rate_limiter = SlidingWindowRateLimiter()
-    app.state.auth_service = AuthService(db, resolved_settings, email_service)
+    app.state.auth_service = auth_service
 
     app.add_middleware(
         CORSMiddleware,
@@ -40,7 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health", tags=["Health"])
     def health():
-        return {"status": "ok", "database": "sqlite" if not resolved_settings.database_url else "postgres-configured"}
+        return {"status": "ok", "database": db_mode}
 
     app.include_router(auth.router)
     app.include_router(workspaces.router)
