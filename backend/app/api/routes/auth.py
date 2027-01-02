@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app.api.deps import get_auth_service, get_current_session, get_settings_dep, verify_csrf_origin
 from app.core.config import Settings
+from app.core.redis_client import RedisUnavailableError
 from app.schemas.auth import (
     AuthMeResponse,
     ForgotPasswordRequest,
@@ -23,15 +24,45 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _check_rate_limit(request: Request, key: str, *, limit: int, window_seconds: int) -> None:
-    allowed, retry_after = request.app.state.rate_limiter.allow(
-        key, limit=limit, window_seconds=window_seconds
-    )
-    if not allowed:
+def _enforce_auth_rate_limit(
+    request: Request,
+    response: Response,
+    *,
+    category: str,
+    ip: str,
+    account: str | None = None,
+    ip_limit: int,
+    account_limit: int | None = None,
+    window_seconds: int,
+    account_scope: str = "acct",
+) -> None:
+    limiter = request.app.state.rate_limiter
+    try:
+        result = limiter.check_pair(
+            category=category,
+            ip=ip,
+            account=account,
+            ip_limit=ip_limit,
+            account_limit=account_limit,
+            window_seconds=window_seconds,
+            account_scope=account_scope,
+        )
+    except RedisUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication rate-limiting service is temporarily unavailable. Please try again shortly.",
+        ) from exc
+
+    headers = result.to_headers()
+    request.state.rate_limit_headers = headers
+    for key, value in headers.items():
+        response.headers[key] = value
+
+    if not result.allowed:
         raise HTTPException(
             status_code=429,
-            detail=f"Too many requests. Please try again in {retry_after} seconds.",
-            headers={"Retry-After": str(retry_after)},
+            detail=f"Too many requests. Please try again in {result.retry_after} seconds.",
+            headers=headers,
         )
 
 
@@ -39,11 +70,22 @@ def _check_rate_limit(request: Request, key: str, *, limit: int, window_seconds:
 def register(
     payload: RegisterRequest,
     request: Request,
+    response: Response,
     _csrf: None = Depends(verify_csrf_origin),
+    settings: Settings = Depends(get_settings_dep),
     auth_service: AuthService = Depends(get_auth_service),
 ):
     ip = _client_ip(request)
-    _check_rate_limit(request, f"register:{ip}", limit=10, window_seconds=3600)
+    _enforce_auth_rate_limit(
+        request,
+        response,
+        category="register",
+        ip=ip,
+        account=payload.email,
+        ip_limit=settings.rl_register_ip_limit,
+        account_limit=settings.rl_register_account_limit,
+        window_seconds=settings.rl_register_window_seconds,
+    )
     try:
         return auth_service.register(
             full_name=payload.full_name,
@@ -59,11 +101,24 @@ def register(
 def verify_email(
     payload: VerifyEmailRequest,
     request: Request,
+    response: Response,
     _csrf: None = Depends(verify_csrf_origin),
+    settings: Settings = Depends(get_settings_dep),
     auth_service: AuthService = Depends(get_auth_service),
 ):
     ip = _client_ip(request)
-    _check_rate_limit(request, f"verify:{ip}:{payload.email}", limit=10, window_seconds=900)
+    # Scope account bucket to IP+email so strangers cannot exhaust a user's attempts from another IP.
+    _enforce_auth_rate_limit(
+        request,
+        response,
+        category="verify",
+        ip=ip,
+        account=f"{ip}|{payload.email}",
+        ip_limit=settings.rl_verify_ip_limit,
+        account_limit=settings.rl_verify_account_limit,
+        window_seconds=settings.rl_verify_window_seconds,
+        account_scope="ip_acct",
+    )
     try:
         return auth_service.verify_email(email=payload.email, code=payload.code)
     except AuthServiceError as exc:
@@ -74,11 +129,22 @@ def verify_email(
 def resend_otp(
     payload: ResendOtpRequest,
     request: Request,
+    response: Response,
     _csrf: None = Depends(verify_csrf_origin),
+    settings: Settings = Depends(get_settings_dep),
     auth_service: AuthService = Depends(get_auth_service),
 ):
     ip = _client_ip(request)
-    _check_rate_limit(request, f"resend:{ip}:{payload.email}", limit=5, window_seconds=900)
+    _enforce_auth_rate_limit(
+        request,
+        response,
+        category="resend",
+        ip=ip,
+        account=payload.email,
+        ip_limit=settings.rl_resend_ip_limit,
+        account_limit=settings.rl_resend_account_limit,
+        window_seconds=settings.rl_resend_window_seconds,
+    )
     try:
         return auth_service.resend_otp(email=payload.email)
     except AuthServiceError as exc:
@@ -95,7 +161,18 @@ def login(
     auth_service: AuthService = Depends(get_auth_service),
 ):
     ip = _client_ip(request)
-    _check_rate_limit(request, f"login:{ip}:{payload.email}", limit=10, window_seconds=900)
+    # Scope account bucket to IP+email to avoid trivial cross-IP lockout DoS against legitimate users.
+    _enforce_auth_rate_limit(
+        request,
+        response,
+        category="login",
+        ip=ip,
+        account=f"{ip}|{payload.email}",
+        ip_limit=settings.rl_login_ip_limit,
+        account_limit=settings.rl_login_account_limit,
+        window_seconds=settings.rl_login_window_seconds,
+        account_scope="ip_acct",
+    )
     try:
         issued = auth_service.login(
             email=payload.email,
@@ -148,11 +225,22 @@ def me(session: dict = Depends(get_current_session)):
 def forgot_password(
     payload: ForgotPasswordRequest,
     request: Request,
+    response: Response,
     _csrf: None = Depends(verify_csrf_origin),
+    settings: Settings = Depends(get_settings_dep),
     auth_service: AuthService = Depends(get_auth_service),
 ):
     ip = _client_ip(request)
-    _check_rate_limit(request, f"forgot:{ip}:{payload.email}", limit=5, window_seconds=900)
+    _enforce_auth_rate_limit(
+        request,
+        response,
+        category="forgot",
+        ip=ip,
+        account=payload.email,
+        ip_limit=settings.rl_forgot_ip_limit,
+        account_limit=settings.rl_forgot_account_limit,
+        window_seconds=settings.rl_forgot_window_seconds,
+    )
     return auth_service.forgot_password(email=payload.email)
 
 
@@ -160,11 +248,20 @@ def forgot_password(
 def reset_password(
     payload: ResetPasswordRequest,
     request: Request,
+    response: Response,
     _csrf: None = Depends(verify_csrf_origin),
+    settings: Settings = Depends(get_settings_dep),
     auth_service: AuthService = Depends(get_auth_service),
 ):
     ip = _client_ip(request)
-    _check_rate_limit(request, f"reset:{ip}", limit=10, window_seconds=900)
+    _enforce_auth_rate_limit(
+        request,
+        response,
+        category="reset",
+        ip=ip,
+        ip_limit=settings.rl_reset_ip_limit,
+        window_seconds=settings.rl_reset_window_seconds,
+    )
     try:
         return auth_service.reset_password(
             token=payload.token,

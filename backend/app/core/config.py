@@ -113,6 +113,82 @@ class Settings:
         default_factory=lambda: _parse_bool(os.getenv("AUTH_DEV_LOG_CODES"), default=False)
     )
 
+    # Redis & distributed rate limiting (Step 9)
+    redis_url: str = field(default_factory=lambda: os.getenv("REDIS_URL", "").strip())
+    redis_socket_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("REDIS_SOCKET_TIMEOUT_SECONDS", "2.0"))
+    )
+    redis_connect_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("REDIS_CONNECT_TIMEOUT_SECONDS", "2.0"))
+    )
+    redis_max_connections: int = field(
+        default_factory=lambda: int(os.getenv("REDIS_MAX_CONNECTIONS", "20"))
+    )
+    redis_health_cache_seconds: float = field(
+        default_factory=lambda: float(os.getenv("REDIS_HEALTH_CACHE_SECONDS", "5.0"))
+    )
+    redis_key_prefix: str = field(
+        default_factory=lambda: os.getenv("REDIS_KEY_PREFIX", "buzzflow").strip() or "buzzflow"
+    )
+    # Fail closed on security-sensitive endpoints when Redis is configured and unavailable.
+    redis_fail_closed: bool = field(
+        default_factory=lambda: _parse_bool(
+            os.getenv("REDIS_FAIL_CLOSED"),
+            default=True,
+        )
+    )
+    # In-memory dev fallback max keys (only used when REDIS_URL is unset).
+    rate_limit_memory_max_keys: int = field(
+        default_factory=lambda: int(os.getenv("RATE_LIMIT_MEMORY_MAX_KEYS", "10000"))
+    )
+
+    # Rate-limit thresholds (requests / window_seconds)
+    rl_login_ip_limit: int = field(default_factory=lambda: int(os.getenv("RL_LOGIN_IP_LIMIT", "20")))
+    rl_login_account_limit: int = field(
+        default_factory=lambda: int(os.getenv("RL_LOGIN_ACCOUNT_LIMIT", "10"))
+    )
+    rl_login_window_seconds: int = field(
+        default_factory=lambda: int(os.getenv("RL_LOGIN_WINDOW_SECONDS", "900"))
+    )
+    rl_register_ip_limit: int = field(
+        default_factory=lambda: int(os.getenv("RL_REGISTER_IP_LIMIT", "10"))
+    )
+    rl_register_account_limit: int = field(
+        default_factory=lambda: int(os.getenv("RL_REGISTER_ACCOUNT_LIMIT", "5"))
+    )
+    rl_register_window_seconds: int = field(
+        default_factory=lambda: int(os.getenv("RL_REGISTER_WINDOW_SECONDS", "3600"))
+    )
+    rl_verify_ip_limit: int = field(default_factory=lambda: int(os.getenv("RL_VERIFY_IP_LIMIT", "20")))
+    rl_verify_account_limit: int = field(
+        default_factory=lambda: int(os.getenv("RL_VERIFY_ACCOUNT_LIMIT", "10"))
+    )
+    rl_verify_window_seconds: int = field(
+        default_factory=lambda: int(os.getenv("RL_VERIFY_WINDOW_SECONDS", "900"))
+    )
+    rl_resend_ip_limit: int = field(default_factory=lambda: int(os.getenv("RL_RESEND_IP_LIMIT", "10")))
+    rl_resend_account_limit: int = field(
+        default_factory=lambda: int(os.getenv("RL_RESEND_ACCOUNT_LIMIT", "5"))
+    )
+    rl_resend_window_seconds: int = field(
+        default_factory=lambda: int(os.getenv("RL_RESEND_WINDOW_SECONDS", "900"))
+    )
+    rl_forgot_ip_limit: int = field(default_factory=lambda: int(os.getenv("RL_FORGOT_IP_LIMIT", "10")))
+    rl_forgot_account_limit: int = field(
+        default_factory=lambda: int(os.getenv("RL_FORGOT_ACCOUNT_LIMIT", "5"))
+    )
+    rl_forgot_window_seconds: int = field(
+        default_factory=lambda: int(os.getenv("RL_FORGOT_WINDOW_SECONDS", "900"))
+    )
+    rl_reset_ip_limit: int = field(default_factory=lambda: int(os.getenv("RL_RESET_IP_LIMIT", "10")))
+    rl_reset_window_seconds: int = field(
+        default_factory=lambda: int(os.getenv("RL_RESET_WINDOW_SECONDS", "900"))
+    )
+    rl_api_limit: int = field(default_factory=lambda: int(os.getenv("RL_API_LIMIT", "120")))
+    rl_api_window_seconds: int = field(
+        default_factory=lambda: int(os.getenv("RL_API_WINDOW_SECONDS", "60"))
+    )
+
 
 def get_settings() -> Settings:
     return Settings()
