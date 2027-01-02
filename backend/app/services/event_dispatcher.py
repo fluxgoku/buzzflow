@@ -114,12 +114,39 @@ class EventDispatcher:
                     "event_id": event.event_id,
                 }
             except Exception as exc:
-                logger.error(
-                    "Failed to enqueue event %s (id=%s) (%s).",
+                logger.warning(
+                    "Failed to enqueue event %s (id=%s) on Celery (%s); attempting safe inline fallback.",
                     event.event_type,
                     event.event_id,
                     type(exc).__name__,
                 )
+                if self._notification_service is not None:
+                    try:
+                        result = process_event_sync(
+                            event,
+                            self._notification_service,
+                            automation_service=self._automation_service,
+                        )
+                        return {
+                            "dispatched": True,
+                            "mode": "celery_fallback_inline",
+                            "event_id": event.event_id,
+                            "notifications_created": result["notifications_created"],
+                            "automation": result["automation"],
+                        }
+                    except Exception as fallback_exc:
+                        logger.error(
+                            "Inline fallback failed for %s (id=%s) (%s).",
+                            event.event_type,
+                            event.event_id,
+                            type(fallback_exc).__name__,
+                        )
+                        return {
+                            "dispatched": False,
+                            "mode": "celery_fallback_inline",
+                            "event_id": event.event_id,
+                            "error": type(fallback_exc).__name__,
+                        }
                 return {
                     "dispatched": False,
                     "mode": "celery",

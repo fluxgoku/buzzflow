@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test:backend": "python -m pytest backend/tests -v",
+    "check": "npm run typecheck && npm run lint && npm run build"
   },
   "dependencies": {
     "next": "16.5.3",

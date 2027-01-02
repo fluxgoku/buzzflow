@@ -186,11 +186,20 @@ class EventSchemaAndDispatchTestCase(unittest.TestCase):
         self.assertEqual(res["mode"], "celery")
         mock_send.assert_called_once()
 
-        # Broker outage never raises into business CRUD callers.
+        # Broker outage never raises into business CRUD callers:
+        # without an inline service it returns dispatched=False safely;
+        # with an inline service bound it recovers via idempotent fallback.
+        no_inline_dispatcher = EventDispatcher(celery_app=configured, notification_service=None)
         with patch.object(
             configured, "send_task", side_effect=ConnectionError("broker down")
         ):
-            fail_res = dispatcher.emit(
+            fail_res = no_inline_dispatcher.emit(
+                event_type="meeting.created",
+                workspace_id="ws-evt-1",
+                actor_user_id="user-evt-1",
+                payload={"entity_id": "mtg-1", "label": "Kickoff"},
+            )
+            fallback_res = dispatcher.emit(
                 event_type="meeting.created",
                 workspace_id="ws-evt-1",
                 actor_user_id="user-evt-1",
@@ -198,6 +207,8 @@ class EventSchemaAndDispatchTestCase(unittest.TestCase):
             )
         self.assertFalse(fail_res["dispatched"])
         self.assertEqual(fail_res["mode"], "celery")
+        self.assertTrue(fallback_res["dispatched"])
+        self.assertEqual(fallback_res["mode"], "celery_fallback_inline")
 
         # Unconfigured broker falls back cleanly to inline handler.
         inline_dispatcher = EventDispatcher(celery_app=None, notification_service=self.notif_service)

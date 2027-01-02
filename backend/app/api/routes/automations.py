@@ -175,6 +175,37 @@ def trigger_workflow(
     return execution
 
 
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
+    """
+    Read an inbound HTTP body incrementally with a hard byte ceiling.
+    Stops immediately and raises HTTP 413 once `max_bytes` is exceeded so
+    untrusted callers cannot force unbounded in-memory buffering.
+    """
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared = int(content_length.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.")
+        if declared < 0:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.")
+        if declared > max_bytes:
+            raise HTTPException(
+                status_code=413, detail="Webhook payload exceeds maximum allowed size."
+            )
+
+    buf = bytearray()
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise HTTPException(
+                status_code=413, detail="Webhook payload exceeds maximum allowed size."
+            )
+    return bytes(buf)
+
+
 @webhook_router.post("/automation/{workflow_id}")
 async def inbound_automation_webhook(
     workflow_id: str,
@@ -184,17 +215,16 @@ async def inbound_automation_webhook(
     """
     HMAC-SHA256 authenticated inbound webhook endpoint.
     - Fails closed (503) if AUTOMATION_WEBHOOK_SECRET is unset.
+    - Bounded streaming request-body read (never buffers unlimited input).
     - Constant-time signature verification + replay timestamp check.
-    - Enforces request body size limit.
     - NEVER trusts externally supplied workspace_id or user_id.
     """
     if not is_valid_task_id(workflow_id):
         raise HTTPException(status_code=400, detail="Invalid workflow identifier format.")
 
     settings: Settings = request.app.state.settings
-    raw_body = await request.body()
-    if len(raw_body) > max(1024, int(settings.automation_webhook_max_bytes)):
-        raise HTTPException(status_code=413, detail="Webhook payload exceeds maximum allowed size.")
+    max_bytes = max(1024, int(settings.automation_webhook_max_bytes))
+    raw_body = await _read_bounded_body(request, max_bytes)
 
     try:
         verify_webhook_signature(

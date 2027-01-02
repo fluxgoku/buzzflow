@@ -78,6 +78,7 @@ class ReminderRunResponse(BaseModel):
     reason: str | None = None
     created: int = Field(ge=0)
     duplicates_skipped: int = Field(ge=0)
+    failed: int = Field(default=0, ge=0)
     as_of_date: str | None = None
     email_delivery: str
     breakdown: dict[str, int] = Field(default_factory=dict)

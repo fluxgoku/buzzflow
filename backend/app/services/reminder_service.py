@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import Settings
+from app.core.task_config import sanitize_error_code, sanitize_error_message
 from app.db.business_db import BusinessDatabase
 from app.models.sqlalchemy_models import (
     AutomationExecution,
@@ -56,42 +57,64 @@ class ReminderService:
         self._lead_days = max(1, min(30, int(settings.automation_reminder_lead_days)))
         self._meeting_hours = max(1, min(168, int(settings.automation_reminder_meeting_hours)))
 
-    def _record_reminder_execution(
+    def _claim_reminder_execution(
         self,
         *,
         workspace_id: str,
         workflow_id: str | None,
         dedupe_key: str,
         metadata: dict[str, Any],
-    ) -> bool:
-        """Persist a deduped execution record; returns False if already sent."""
+    ) -> str | None:
+        """
+        Atomically claim a reminder execution in STARTED state (never SUCCESS!)
+        so a subsequent notification failure is never permanently masked as sent.
+
+        - Returns the execution ID if claimed for delivery (fresh row or retry of FAILURE).
+        - Returns None if already SUCCESS or currently STARTED (prevents duplicates
+          under concurrent reminder runs).
+        """
         import json
 
         now = datetime.now(timezone.utc)
+        clean_key = dedupe_key[:180]
         with self._db.session() as session:
-            exists = session.scalar(
-                select(AutomationExecution.id).where(
-                    AutomationExecution.workspace_id == workspace_id,
-                    AutomationExecution.dedupe_key == dedupe_key,
-                )
+            stmt = select(AutomationExecution).where(
+                AutomationExecution.workspace_id == workspace_id,
+                AutomationExecution.dedupe_key == clean_key,
             )
-            if exists is not None:
-                return False
+            if not self._db.is_sqlite:
+                stmt = stmt.with_for_update()
+            existing = session.scalar(stmt)
+            if existing is not None:
+                if existing.status in ("SUCCESS", "STARTED"):
+                    return None
+                # Retry previously failed reminder cleanly.
+                existing.status = "STARTED"
+                existing.attempts = int(existing.attempts or 0) + 1
+                existing.error_code = None
+                existing.error_message = None
+                existing.started_at = now
+                existing.completed_at = None
+                existing.updated_at = now
+                session.commit()
+                return existing.id
+
+            exec_id = str(uuid.uuid4())
             row = AutomationExecution(
-                id=str(uuid.uuid4()),
+                id=exec_id,
                 workspace_id=workspace_id,
                 workflow_id=workflow_id,
                 job_task_id=None,
                 event_id=None,
                 trigger_type="schedule.reminders",
-                dedupe_key=dedupe_key[:180],
-                status="SUCCESS",
+                dedupe_key=clean_key,
+                status="STARTED",
                 attempts=1,
                 error_code=None,
                 error_message=None,
                 metadata_json=json.dumps(metadata),
                 started_at=now,
-                completed_at=now,
+                completed_at=None,
                 created_at=now,
                 updated_at=now,
             )
@@ -100,8 +123,31 @@ class ReminderService:
                 session.commit()
             except IntegrityError:
                 session.rollback()
-                return False
-            return True
+                return None
+            return exec_id
+
+    def _finish_reminder_execution(
+        self,
+        exec_id: str,
+        *,
+        success: bool,
+        exc: BaseException | None = None,
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        with self._db.session() as session:
+            row = session.get(AutomationExecution, exec_id)
+            if row is None:
+                return
+            row.status = "SUCCESS" if success else "FAILURE"
+            row.completed_at = now
+            row.updated_at = now
+            if exc is not None:
+                row.error_code = sanitize_error_code(exc)
+                row.error_message = sanitize_error_message(exc)
+            else:
+                row.error_code = None
+                row.error_message = None
+            session.commit()
 
     def run_workspace_reminders(
         self,
@@ -134,6 +180,7 @@ class ReminderService:
                     "reason": "schedule.reminders workflow is paused",
                     "created": 0,
                     "duplicates_skipped": 0,
+                    "failed": 0,
                     "email_delivery": "not_configured",
                     "breakdown": {},
                 }
@@ -170,6 +217,7 @@ class ReminderService:
             "task_overdue": 0,
         }
         duplicates_skipped = 0
+        failed_count = 0
 
         def _emit_reminder(
             *,
@@ -183,29 +231,42 @@ class ReminderService:
             href: str,
             meta: dict[str, Any],
         ) -> None:
-            nonlocal duplicates_skipped
-            recorded = self._record_reminder_execution(
+            nonlocal duplicates_skipped, failed_count
+            exec_id = self._claim_reminder_execution(
                 workspace_id=workspace_id,
                 workflow_id=wf_id,
                 dedupe_key=dedupe_key,
                 metadata={"rule": bucket, **meta},
             )
-            if not recorded:
+            if exec_id is None:
                 duplicates_skipped += 1
                 return
-            counts[bucket] += 1
+
             if resolved_recipient:
-                self._notifications.create_notification(
-                    workspace_id=workspace_id,
-                    recipient_user_id=resolved_recipient,
-                    title=title,
-                    message=message,
-                    notification_type=notification_type,
-                    category=category,
-                    priority=priority,
-                    dedupe_key=dedupe_key,
-                    metadata={"href": href, "reminder_rule": bucket},
-                )
+                try:
+                    self._notifications.create_notification(
+                        workspace_id=workspace_id,
+                        recipient_user_id=resolved_recipient,
+                        title=title,
+                        message=message,
+                        notification_type=notification_type,
+                        category=category,
+                        priority=priority,
+                        dedupe_key=dedupe_key,
+                        metadata={"href": href, "reminder_rule": bucket},
+                    )
+                except Exception as exc:
+                    failed_count += 1
+                    logger.error(
+                        "Failed to persist reminder notification rule=%s (%s).",
+                        bucket,
+                        type(exc).__name__,
+                    )
+                    self._finish_reminder_execution(exec_id, success=False, exc=exc)
+                    return
+
+            self._finish_reminder_execution(exec_id, success=True)
+            counts[bucket] += 1
 
         # 1–3. Invoice reminders (never Paid or Draft)
         for inv in invoices:
@@ -306,6 +367,7 @@ class ReminderService:
             "skipped": False,
             "created": total_created,
             "duplicates_skipped": duplicates_skipped,
+            "failed": failed_count,
             "as_of_date": today_iso,
             "email_delivery": "not_sent_in_app_only",
             "breakdown": counts,
