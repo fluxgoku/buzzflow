@@ -18,6 +18,7 @@ import {
 } from "@/components/shared/icons";
 import { useBuzzFlowData } from "@/components/providers/buzzflow-data-provider";
 import { useAuth } from "@/features/auth/hooks/use-auth";
+import { ApiError } from "@/services/api-error";
 import { notificationsApi, type NotificationItem } from "@/services/notifications-api";
 import { useTheme } from "./theme-provider";
 import { WorkspaceSwitcher, type WorkspaceOption } from "./workspace-switcher";
@@ -65,7 +66,7 @@ export function Topbar({
   const pathname = usePathname();
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
-  const { status, logout } = useAuth();
+  const { status, logout, refreshSession } = useAuth();
   const { invoices, meetings, tasks } = useBuzzFlowData();
   const meta = getActiveMeta(pathname);
 
@@ -147,33 +148,56 @@ export function Topbar({
   const [mockReadIds, setMockReadIds] = useState<string[]>([]);
   const [mockDismissedIds, setMockDismissedIds] = useState<string[]>([]);
 
-  // Live API-mode state
-  const [apiItems, setApiItems] = useState<NotificationItem[]>([]);
-  const [apiUnread, setApiUnread] = useState(0);
+  // Live API-mode state keyed by workspaceId so switching workspaces never flashes stale items.
+  const [apiState, setApiState] = useState<{
+    workspaceId: string;
+    items: NotificationItem[];
+    unread: number;
+    error: string | null;
+  }>({ workspaceId: "", items: [], unread: 0, error: null });
   const [apiLoading, setApiLoading] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<string[]>([]);
+  const [markingAll, setMarkingAll] = useState(false);
+
+  const apiItems = useMemo(
+    () => (apiState.workspaceId === selectedWorkspaceId ? apiState.items : []),
+    [apiState, selectedWorkspaceId]
+  );
+  const apiUnread = apiState.workspaceId === selectedWorkspaceId ? apiState.unread : 0;
+  const apiError = apiState.workspaceId === selectedWorkspaceId ? apiState.error : null;
 
   const loadNotifications = useCallback(
     async (signal?: AbortSignal) => {
       if (!liveNotificationsEnabled) return;
       setApiLoading(true);
-      setApiError(null);
       try {
         const [listRes, countRes] = await Promise.all([
           notificationsApi.list(selectedWorkspaceId, { page: 1, page_size: 15 }, signal),
           notificationsApi.unreadCount(selectedWorkspaceId, signal),
         ]);
         if (signal?.aborted) return;
-        setApiItems(listRes.items);
-        setApiUnread(countRes.unread_count);
+        setApiState({
+          workspaceId: selectedWorkspaceId,
+          items: listRes.items,
+          unread: countRes.unread_count,
+          error: null,
+        });
       } catch (err) {
         if (signal?.aborted) return;
-        setApiError(err instanceof Error ? err.message : "Failed to load notifications.");
+        if (err instanceof ApiError && err.status === 401) {
+          void refreshSession();
+        }
+        setApiState((prev) => ({
+          workspaceId: selectedWorkspaceId,
+          items: prev.workspaceId === selectedWorkspaceId ? prev.items : [],
+          unread: prev.workspaceId === selectedWorkspaceId ? prev.unread : 0,
+          error: err instanceof Error ? err.message : "Failed to load notifications.",
+        }));
       } finally {
         if (!signal?.aborted) setApiLoading(false);
       }
     },
-    [liveNotificationsEnabled, selectedWorkspaceId]
+    [liveNotificationsEnabled, selectedWorkspaceId, refreshSession]
   );
 
   useEffect(() => {
@@ -186,28 +210,50 @@ export function Topbar({
     ])
       .then(([listRes, countRes]) => {
         if (controller.signal.aborted) return;
-        setApiItems(listRes.items);
-        setApiUnread(countRes.unread_count);
-        setApiError(null);
+        setApiState({
+          workspaceId: selectedWorkspaceId,
+          items: listRes.items,
+          unread: countRes.unread_count,
+          error: null,
+        });
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setApiError(err instanceof Error ? err.message : "Failed to load notifications.");
+        if (err instanceof ApiError && err.status === 401) {
+          void refreshSession();
+        }
+        setApiState({
+          workspaceId: selectedWorkspaceId,
+          items: [],
+          unread: 0,
+          error: err instanceof Error ? err.message : "Failed to load notifications.",
+        });
       });
 
-    // Lightweight 30s polling while signed in (no WebSockets needed yet).
+    // Lightweight 30s polling only while the tab is visible (no WebSockets needed yet).
     const interval = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
       void notificationsApi
         .unreadCount(selectedWorkspaceId)
-        .then((res) => setApiUnread(res.unread_count))
-        .catch(() => {});
+        .then((res) =>
+          setApiState((prev) =>
+            prev.workspaceId === selectedWorkspaceId
+              ? { ...prev, unread: res.unread_count }
+              : prev
+          )
+        )
+        .catch((err) => {
+          if (err instanceof ApiError && err.status === 401) {
+            void refreshSession();
+          }
+        });
     }, 30_000);
 
     return () => {
       controller.abort();
       window.clearInterval(interval);
     };
-  }, [liveNotificationsEnabled, selectedWorkspaceId]);
+  }, [liveNotificationsEnabled, selectedWorkspaceId, refreshSession]);
 
   const visibleNotifications = useMemo<NotificationItem[]>(() => {
     if (liveNotificationsEnabled) return apiItems;
@@ -227,12 +273,34 @@ export function Topbar({
       setMockReadIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
       return;
     }
+    if (busyIds.includes(id)) return;
+    setBusyIds((prev) => [...prev, id]);
     try {
       const updated = await notificationsApi.markAsRead(selectedWorkspaceId, id);
-      setApiItems((prev) => prev.map((item) => (item.id === id ? updated : item)));
-      setApiUnread((prev) => Math.max(0, prev - 1));
+      setApiState((prev) => {
+        if (prev.workspaceId !== selectedWorkspaceId) return prev;
+        const wasUnread = prev.items.some((item) => item.id === id && !item.is_read);
+        return {
+          ...prev,
+          items: prev.items.map((item) => (item.id === id ? updated : item)),
+          unread: wasUnread ? Math.max(0, prev.unread - 1) : prev.unread,
+          error: null,
+        };
+      });
     } catch (err) {
-      setApiError(err instanceof Error ? err.message : "Could not mark notification as read.");
+      if (err instanceof ApiError && err.status === 401) {
+        void refreshSession();
+      }
+      setApiState((prev) =>
+        prev.workspaceId === selectedWorkspaceId
+          ? {
+              ...prev,
+              error: err instanceof Error ? err.message : "Could not mark notification as read.",
+            }
+          : prev
+      );
+    } finally {
+      setBusyIds((prev) => prev.filter((item) => item !== id));
     }
   };
 
@@ -241,12 +309,40 @@ export function Topbar({
       setMockReadIds(mockNotifications.map((n) => n.id));
       return;
     }
+    if (markingAll) return;
+    setMarkingAll(true);
     try {
       await notificationsApi.markAllAsRead(selectedWorkspaceId);
-      setApiItems((prev) => prev.map((item) => ({ ...item, is_read: true })));
-      setApiUnread(0);
+      const countRes = await notificationsApi
+        .unreadCount(selectedWorkspaceId)
+        .catch(() => ({ unread_count: 0 }));
+      setApiState((prev) =>
+        prev.workspaceId === selectedWorkspaceId
+          ? {
+              ...prev,
+              items: prev.items.map((item) => ({ ...item, is_read: true })),
+              unread: countRes.unread_count,
+              error: null,
+            }
+          : prev
+      );
     } catch (err) {
-      setApiError(err instanceof Error ? err.message : "Could not mark all notifications as read.");
+      if (err instanceof ApiError && err.status === 401) {
+        void refreshSession();
+      }
+      setApiState((prev) =>
+        prev.workspaceId === selectedWorkspaceId
+          ? {
+              ...prev,
+              error:
+                err instanceof Error
+                  ? err.message
+                  : "Could not mark all notifications as read.",
+            }
+          : prev
+      );
+    } finally {
+      setMarkingAll(false);
     }
   };
 
@@ -255,14 +351,33 @@ export function Topbar({
       setMockDismissedIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
       return;
     }
+    if (busyIds.includes(item.id)) return;
+    setBusyIds((prev) => [...prev, item.id]);
     try {
       await notificationsApi.remove(selectedWorkspaceId, item.id);
-      setApiItems((prev) => prev.filter((n) => n.id !== item.id));
-      if (!item.is_read) {
-        setApiUnread((prev) => Math.max(0, prev - 1));
-      }
+      setApiState((prev) => {
+        if (prev.workspaceId !== selectedWorkspaceId) return prev;
+        return {
+          ...prev,
+          items: prev.items.filter((n) => n.id !== item.id),
+          unread: !item.is_read ? Math.max(0, prev.unread - 1) : prev.unread,
+          error: null,
+        };
+      });
     } catch (err) {
-      setApiError(err instanceof Error ? err.message : "Could not delete notification.");
+      if (err instanceof ApiError && err.status === 401) {
+        void refreshSession();
+      }
+      setApiState((prev) =>
+        prev.workspaceId === selectedWorkspaceId
+          ? {
+              ...prev,
+              error: err instanceof Error ? err.message : "Could not delete notification.",
+            }
+          : prev
+      );
+    } finally {
+      setBusyIds((prev) => prev.filter((id) => id !== item.id));
     }
   };
 
@@ -420,22 +535,26 @@ export function Topbar({
                   {unreadCount > 0 && (
                     <button
                       type="button"
+                      disabled={markingAll}
                       onClick={() => void handleMarkAllRead()}
-                      className="rounded text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="rounded text-xs font-medium text-accent hover:underline disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      Mark all read
+                      {markingAll ? "Marking…" : "Mark all read"}
                     </button>
                   )}
                 </div>
               </div>
 
               {apiError && (
-                <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-danger-bg bg-danger-bg/40 px-2.5 py-2 text-xs text-danger-fg">
+                <div
+                  role="alert"
+                  className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-2.5 py-2 text-xs text-danger-fg"
+                >
                   <span className="truncate">{apiError}</span>
                   <button
                     type="button"
                     onClick={() => void loadNotifications()}
-                    className="shrink-0 font-medium underline"
+                    className="shrink-0 font-semibold underline"
                   >
                     Retry
                   </button>
@@ -493,20 +612,22 @@ export function Topbar({
                           {!item.is_read && (
                             <button
                               type="button"
+                              disabled={busyIds.includes(item.id)}
                               onClick={() => void handleMarkRead(item.id)}
                               aria-label="Mark as read"
                               title="Mark as read"
-                              className="rounded-lg p-1 text-muted transition hover:bg-surface-muted hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="rounded-lg p-1 text-muted transition hover:bg-surface-muted hover:text-accent disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <CheckIcon className="h-3.5 w-3.5" />
                             </button>
                           )}
                           <button
                             type="button"
+                            disabled={busyIds.includes(item.id)}
                             onClick={() => void handleDelete(item)}
                             aria-label="Dismiss notification"
                             title="Dismiss"
-                            className="rounded-lg p-1 text-muted transition hover:bg-surface-muted hover:text-danger-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="rounded-lg p-1 text-muted transition hover:bg-surface-muted hover:text-danger-fg disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <XIcon className="h-3.5 w-3.5" />
                           </button>

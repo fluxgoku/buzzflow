@@ -116,12 +116,20 @@ export function DashboardView() {
           <button
             type="button"
             onClick={handleRefresh}
-            aria-label="Recalculate dashboard metrics from local workspace data"
-            title="Recalculate metrics from workspace state"
+            aria-label={
+              dataMode === "api"
+                ? "Refresh dashboard metrics from backend API"
+                : "Recalculate dashboard metrics from local workspace data"
+            }
+            title={
+              dataMode === "api"
+                ? "Refresh metrics from backend API"
+                : "Recalculate metrics from workspace state"
+            }
             className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-foreground transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <RefreshCwIcon className="h-3.5 w-3.5 text-muted" />
-            <span className="hidden sm:inline">Recalculate</span>
+            <RefreshCwIcon className={cn("h-3.5 w-3.5 text-muted", isLoading && "animate-spin")} />
+            <span className="hidden sm:inline">{dataMode === "api" ? "Refresh" : "Recalculate"}</span>
           </button>
 
           <div ref={createMenuRef} className="relative">

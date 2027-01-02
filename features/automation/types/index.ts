@@ -14,7 +14,8 @@ export type AutomationTab =
   | "Templates"
   | "Approvals"
   | "Settings"
-  | "Activity";
+  | "Activity"
+  | "Background Jobs";
 
 export type AutomationActivityStatus = "Success" | "Pending" | "Skipped";
 export type AutomationActivityFilter = "All" | AutomationActivityStatus;

@@ -27,6 +27,7 @@ import type {
   ReminderTone,
 } from "../types";
 import { ApprovalsPanel } from "./approvals-panel";
+import { BackgroundJobsPanel } from "./background-jobs-panel";
 import { RecipeBuilderModal } from "./recipe-builder-modal";
 import { TemplatesPanel } from "./templates-panel";
 
@@ -37,6 +38,7 @@ const AUTOMATION_TABS: AutomationTab[] = [
   "Approvals",
   "Settings",
   "Activity",
+  "Background Jobs",
 ];
 
 const NOTIFICATION_SETTINGS = [
@@ -729,6 +731,9 @@ export function AutomationView() {
           </p>
         </section>
       )}
+
+      {/* Background Jobs Tab */}
+      {activeTab === "Background Jobs" && <BackgroundJobsPanel />}
 
       {/* Automation Details Modal */}
       <Modal

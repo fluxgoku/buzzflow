@@ -135,6 +135,7 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(!useMock);
   const [isMutating, setIsMutating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadedWorkspaceId, setLoadedWorkspaceId] = useState<string | null>(null);
 
   const handleApiError = useCallback(
     (error: unknown, fallback: string): { ok: false; error: string } => {
@@ -178,9 +179,11 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
       setPayments(nextPayments);
       setMeetings(nextMeetings);
       setTasks(nextTasks);
+      setLoadedWorkspaceId(activeWorkspaceId);
     } catch (error) {
       const res = handleApiError(error, "Failed to load workspace business data.");
       setLoadError(res.error);
+      setLoadedWorkspaceId(activeWorkspaceId);
     } finally {
       setIsLoading(false);
     }
@@ -204,12 +207,14 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
         setPayments(nextPayments);
         setMeetings(nextMeetings);
         setTasks(nextTasks);
+        setLoadedWorkspaceId(activeWorkspaceId);
         setLoadError(null);
         setIsLoading(false);
       })
       .catch((error: unknown) => {
         if (!active) return;
         const res = handleApiError(error, "Failed to load workspace business data.");
+        setLoadedWorkspaceId(activeWorkspaceId);
         setLoadError(res.error);
         setIsLoading(false);
       });
@@ -219,12 +224,15 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
   }, [useMock, authStatus, activeWorkspaceId, handleApiError]);
 
   const apiReady = useMock || (authStatus === "authenticated" && Boolean(activeWorkspaceId));
-  const exposedCustomers = useMemo(() => (apiReady ? customers : []), [apiReady, customers]);
-  const exposedInvoices = useMemo(() => (apiReady ? invoices : []), [apiReady, invoices]);
-  const exposedPayments = useMemo(() => (apiReady ? payments : []), [apiReady, payments]);
-  const exposedMeetings = useMemo(() => (apiReady ? meetings : []), [apiReady, meetings]);
-  const exposedTasks = useMemo(() => (apiReady ? tasks : []), [apiReady, tasks]);
-  const exposedLoading = useMock ? false : authStatus === "loading" || (apiReady && isLoading);
+  const workspaceMatched = useMock || (apiReady && loadedWorkspaceId === activeWorkspaceId);
+  const exposedCustomers = useMemo(() => (workspaceMatched ? customers : []), [workspaceMatched, customers]);
+  const exposedInvoices = useMemo(() => (workspaceMatched ? invoices : []), [workspaceMatched, invoices]);
+  const exposedPayments = useMemo(() => (workspaceMatched ? payments : []), [workspaceMatched, payments]);
+  const exposedMeetings = useMemo(() => (workspaceMatched ? meetings : []), [workspaceMatched, meetings]);
+  const exposedTasks = useMemo(() => (workspaceMatched ? tasks : []), [workspaceMatched, tasks]);
+  const exposedLoading = useMock
+    ? false
+    : authStatus === "loading" || (apiReady && (!workspaceMatched || isLoading));
 
   // ------------------------------------------------------------------
   // Customers
@@ -925,7 +933,7 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
       dataMode: useMock ? "mock" : "api",
       isLoading: exposedLoading,
       isMutating,
-      loadError: apiReady ? loadError : null,
+      loadError: workspaceMatched ? loadError : null,
       customers: exposedCustomers,
       invoices: exposedInvoices,
       payments: exposedPayments,
@@ -954,7 +962,7 @@ export function BuzzFlowDataProvider({ children }: { children: ReactNode }) {
       useMock,
       exposedLoading,
       isMutating,
-      apiReady,
+      workspaceMatched,
       loadError,
       exposedCustomers,
       exposedInvoices,
