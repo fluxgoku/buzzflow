@@ -27,12 +27,14 @@ import type {
   ReminderTone,
 } from "../types";
 import { ApprovalsPanel } from "./approvals-panel";
+import { BackendWorkflowsPanel } from "./backend-workflows-panel";
 import { BackgroundJobsPanel } from "./background-jobs-panel";
 import { RecipeBuilderModal } from "./recipe-builder-modal";
 import { TemplatesPanel } from "./templates-panel";
 
 const AUTOMATION_TABS: AutomationTab[] = [
   "Overview",
+  "Workflows",
   "My Automations",
   "Templates",
   "Approvals",
@@ -731,6 +733,9 @@ export function AutomationView() {
           </p>
         </section>
       )}
+
+      {/* Workflows Tab */}
+      {activeTab === "Workflows" && <BackendWorkflowsPanel />}
 
       {/* Background Jobs Tab */}
       {activeTab === "Background Jobs" && <BackgroundJobsPanel />}

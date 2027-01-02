@@ -444,3 +444,80 @@ class Notification(Base):
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Step 13 Automation Workflows & Executions (strictly workspace-scoped)
+# ---------------------------------------------------------------------------
+
+
+class AutomationWorkflow(Base):
+    __tablename__ = "automation_workflows"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_automation_workflows_ws_name"),
+        CheckConstraint("execution_count >= 0", name="ck_automation_workflows_exec_nonneg"),
+        Index(
+            "idx_automation_workflows_ws_trigger_enabled",
+            "workspace_id",
+            "trigger_type",
+            "enabled",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    created_by_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    trigger_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    category: Mapped[str] = mapped_column(String(40), default="system", nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    activepieces_flow_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Sanitized JSON config capped at 4 KB (never API keys, secrets, or tokens).
+    config_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    execution_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AutomationExecution(Base):
+    __tablename__ = "automation_executions"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "dedupe_key", name="uq_automation_executions_ws_dedupe"),
+        CheckConstraint(
+            "status IN ('PENDING', 'STARTED', 'RETRY', 'SUCCESS', 'FAILURE', 'SKIPPED')",
+            name="ck_automation_executions_status",
+        ),
+        CheckConstraint("attempts >= 0", name="ck_automation_executions_attempts_nonneg"),
+        Index("idx_automation_executions_ws_created", "workspace_id", "created_at"),
+        Index("idx_automation_executions_ws_workflow", "workspace_id", "workflow_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    workflow_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("automation_workflows.id", ondelete="SET NULL"), nullable=True
+    )
+    job_task_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("background_jobs.task_id", ondelete="SET NULL"), nullable=True
+    )
+    event_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    trigger_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    dedupe_key: Mapped[str] = mapped_column(String(180), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

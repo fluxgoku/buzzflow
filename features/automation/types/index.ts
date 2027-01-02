@@ -10,6 +10,7 @@ export type AutomationCategoryFilter = "All" | AutomationCategory;
 
 export type AutomationTab =
   | "Overview"
+  | "Workflows"
   | "My Automations"
   | "Templates"
   | "Approvals"

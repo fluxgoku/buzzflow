@@ -20,24 +20,37 @@ logger = logging.getLogger("buzzflow.events")
 def process_event_sync(
     event: InternalEvent,
     notification_service: NotificationService,
+    automation_service: Any | None = None,
+    *,
+    job_task_id: str | None = None,
 ) -> dict[str, Any]:
     """
-    Core internal event handler (Developer 1 scope): validates and persists
-    default in-app notifications idempotently via `dedupe_key`.
+    Core internal event handler: persists default in-app notifications
+    idempotently and triggers any matching enabled automation workflows.
     """
     spec = event_to_notification_spec(event)
-    if spec is None:
-        return {
-            "event_id": event.event_id,
-            "event_type": event.event_type,
-            "notifications_created": 0,
-        }
+    notif_created = 0
+    if spec is not None:
+        _row, created = notification_service.create_notification(**spec)
+        notif_created = 1 if created else 0
 
-    _row, created = notification_service.create_notification(**spec)
+    auto_result: dict[str, Any] = {"workflows_matched": 0, "executed": 0, "duplicates": 0, "failed": 0}
+    if automation_service is not None:
+        try:
+            auto_result = automation_service.process_event(event, job_task_id=job_task_id)
+        except Exception as exc:
+            logger.error(
+                "Automation handler failed for %s (id=%s) (%s).",
+                event.event_type,
+                event.event_id,
+                type(exc).__name__,
+            )
+
     return {
         "event_id": event.event_id,
         "event_type": event.event_type,
-        "notifications_created": 1 if created else 0,
+        "notifications_created": notif_created,
+        "automation": auto_result,
     }
 
 
@@ -57,9 +70,11 @@ class EventDispatcher:
         *,
         celery_app: Celery | None = None,
         notification_service: NotificationService | None = None,
+        automation_service: Any | None = None,
     ) -> None:
         self._celery_app = celery_app
         self._notification_service = notification_service
+        self._automation_service = automation_service
 
     def emit(
         self,
@@ -114,12 +129,17 @@ class EventDispatcher:
 
         if self._notification_service is not None:
             try:
-                result = process_event_sync(event, self._notification_service)
+                result = process_event_sync(
+                    event,
+                    self._notification_service,
+                    automation_service=self._automation_service,
+                )
                 return {
                     "dispatched": True,
                     "mode": "inline",
                     "event_id": event.event_id,
                     "notifications_created": result["notifications_created"],
+                    "automation": result["automation"],
                 }
             except Exception as exc:
                 logger.error(

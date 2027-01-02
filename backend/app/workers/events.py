@@ -5,7 +5,11 @@ from typing import Any
 
 from sqlalchemy.exc import OperationalError
 
-from app.core.celery_app import celery_app, get_bound_notification_service
+from app.core.celery_app import (
+    celery_app,
+    get_bound_automation_service,
+    get_bound_notification_service,
+)
 from app.core.events import validate_event_dict
 from app.core.task_config import NonRetryableTaskError, RetryableTaskError
 from app.services.event_dispatcher import process_event_sync
@@ -49,11 +53,17 @@ def process_internal_event(
         raise  # pragma: no cover
 
     try:
-        result = process_event_sync(event, service)
+        result = process_event_sync(
+            event,
+            service,
+            automation_service=get_bound_automation_service(),
+            job_task_id=job_task_id,
+        )
         return {
             "event_id": result["event_id"],
             "event_type": result["event_type"],
             "notifications_created": result["notifications_created"],
+            "automation": result["automation"],
         }
     except OperationalError as exc:
         self.retry_or_fail(

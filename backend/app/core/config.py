@@ -252,6 +252,35 @@ class Settings:
         default_factory=lambda: _parse_bool(os.getenv("CELERY_TASK_ALWAYS_EAGER"), default=False)
     )
 
+    # Automation integration & ActivePieces (Step 13)
+    activepieces_base_url: str = field(
+        default_factory=lambda: os.getenv("ACTIVEPIECES_BASE_URL", "").strip().rstrip("/")
+    )
+    activepieces_webhook_base_url: str = field(
+        default_factory=lambda: os.getenv("ACTIVEPIECES_WEBHOOK_BASE_URL", "").strip().rstrip("/")
+    )
+    activepieces_api_key: str = field(
+        default_factory=lambda: os.getenv("ACTIVEPIECES_API_KEY", "").strip()
+    )
+    activepieces_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("ACTIVEPIECES_TIMEOUT_SECONDS", "10.0"))
+    )
+    automation_webhook_secret: str = field(
+        default_factory=lambda: os.getenv("AUTOMATION_WEBHOOK_SECRET", "").strip()
+    )
+    automation_webhook_max_bytes: int = field(
+        default_factory=lambda: int(os.getenv("AUTOMATION_WEBHOOK_MAX_BYTES", "65536"))
+    )
+    automation_webhook_replay_window_seconds: int = field(
+        default_factory=lambda: int(os.getenv("AUTOMATION_WEBHOOK_REPLAY_WINDOW_SECONDS", "300"))
+    )
+    automation_reminder_lead_days: int = field(
+        default_factory=lambda: int(os.getenv("AUTOMATION_REMINDER_LEAD_DAYS", "3"))
+    )
+    automation_reminder_meeting_hours: int = field(
+        default_factory=lambda: int(os.getenv("AUTOMATION_REMINDER_MEETING_HOURS", "24"))
+    )
+
 
 def get_settings() -> Settings:
     return Settings()

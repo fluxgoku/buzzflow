@@ -23,6 +23,8 @@ logger = logging.getLogger("buzzflow.celery")
 # lifecycle transitions and notifications without circular imports.
 _JOB_LIFECYCLE_SERVICE: Any | None = None
 _NOTIFICATION_SERVICE: Any | None = None
+_AUTOMATION_SERVICE: Any | None = None
+_REMINDER_SERVICE: Any | None = None
 
 
 def bind_job_service(service: Any | None) -> None:
@@ -43,6 +45,26 @@ def bind_notification_service(service: Any | None) -> None:
 
 def get_bound_notification_service() -> Any | None:
     return _NOTIFICATION_SERVICE
+
+
+def bind_automation_service(service: Any | None) -> None:
+    """Bind or clear the AutomationService instance used by event/automation tasks."""
+    global _AUTOMATION_SERVICE
+    _AUTOMATION_SERVICE = service
+
+
+def get_bound_automation_service() -> Any | None:
+    return _AUTOMATION_SERVICE
+
+
+def bind_reminder_service(service: Any | None) -> None:
+    """Bind or clear the ReminderService instance used by scheduled reminder tasks."""
+    global _REMINDER_SERVICE
+    _REMINDER_SERVICE = service
+
+
+def get_bound_reminder_service() -> Any | None:
+    return _REMINDER_SERVICE
 
 
 class BuzzFlowBaseTask(Task):
@@ -182,7 +204,12 @@ def create_celery_app(settings: Settings | None = None) -> Celery:
         "buzzflow",
         broker=broker_url,
         backend=result_backend,
-        include=["app.workers.health", "app.workers.example_tasks", "app.workers.events"],
+        include=[
+            "app.workers.health",
+            "app.workers.example_tasks",
+            "app.workers.events",
+            "app.workers.automation",
+        ],
         task_cls=BuzzFlowBaseTask,
     )
     app.conf.update(build_celery_config(resolved))
@@ -213,8 +240,11 @@ def _init_worker_job_service(**_kwargs: Any) -> None:
         return
     try:
         from app.db.business_db import BusinessDatabase
+        from app.services.activepieces_adapter import ActivePiecesAdapter
+        from app.services.automation_service import AutomationService
         from app.services.job_service import JobService
         from app.services.notification_service import NotificationService
+        from app.services.reminder_service import ReminderService
 
         settings = get_settings()
         if settings.database_url:
@@ -224,9 +254,13 @@ def _init_worker_job_service(**_kwargs: Any) -> None:
             business_db = BusinessDatabase(settings, existing_engine=pg_db.engine)
         else:
             business_db = BusinessDatabase(settings)
+        notif_svc = NotificationService(business_db)
+        adapter = ActivePiecesAdapter(settings)
         bind_job_service(JobService(business_db))
-        bind_notification_service(NotificationService(business_db))
-        logger.info("Bound JobService and NotificationService for Celery worker.")
+        bind_notification_service(notif_svc)
+        bind_automation_service(AutomationService(business_db, notif_svc, adapter))
+        bind_reminder_service(ReminderService(business_db, notif_svc, settings))
+        logger.info("Bound JobService, NotificationService, AutomationService, and ReminderService for Celery worker.")
     except Exception as exc:
         logger.warning(
             "Celery worker started without JobService persistence (%s).",
@@ -239,6 +273,8 @@ def _shutdown_worker_job_service(**_kwargs: Any) -> None:
     service = get_bound_job_service()
     bind_job_service(None)
     bind_notification_service(None)
+    bind_automation_service(None)
+    bind_reminder_service(None)
     if service is not None:
         business_db = getattr(service, "_db", None)
         if business_db is not None and hasattr(business_db, "dispose"):

@@ -12,6 +12,7 @@ from sqlalchemy import text
 from app.api.routes import (
     analytics,
     auth,
+    automations,
     customers,
     invoices,
     jobs,
@@ -22,8 +23,10 @@ from app.api.routes import (
     workspaces,
 )
 from app.core.celery_app import (
+    bind_automation_service,
     bind_job_service,
     bind_notification_service,
+    bind_reminder_service,
     create_celery_app,
 )
 from app.core.config import Settings, get_settings
@@ -31,13 +34,16 @@ from app.core.rate_limit import DistributedRateLimiter
 from app.core.redis_client import RedisManager, RedisUnavailableError
 from app.db.business_db import BusinessDatabase
 from app.db.connection import Database
+from app.services.activepieces_adapter import ActivePiecesAdapter
 from app.services.analytics_service import AnalyticsService
 from app.services.auth_service import AuthService
+from app.services.automation_service import AutomationService
 from app.services.business_service import BusinessService
 from app.services.email_service import EmailService
 from app.services.event_dispatcher import EventDispatcher
 from app.services.job_service import JobService
 from app.services.notification_service import NotificationService
+from app.services.reminder_service import ReminderService
 
 logger = logging.getLogger("buzzflow.app")
 
@@ -51,6 +57,8 @@ _API_RATE_LIMIT_PREFIXES = (
     "/workspaces",
     "/api/v1/jobs",
     "/api/v1/notifications",
+    "/api/v1/automations",
+    "/api/v1/webhooks",
 )
 
 
@@ -78,6 +86,8 @@ def create_app(settings: Settings | None = None, *, redis_client: Any | None = N
         finally:
             bind_job_service(None)
             bind_notification_service(None)
+            bind_automation_service(None)
+            bind_reminder_service(None)
             application.state.redis_manager.close()
             application.state.business_db.dispose()
 
@@ -114,17 +124,26 @@ def create_app(settings: Settings | None = None, *, redis_client: Any | None = N
     app.state.business_db = business_db
     job_service = JobService(business_db)
     notification_service = NotificationService(business_db)
+    activepieces_adapter = ActivePiecesAdapter(resolved_settings)
+    automation_service = AutomationService(business_db, notification_service, activepieces_adapter)
+    reminder_service = ReminderService(business_db, notification_service, resolved_settings)
     celery_instance = create_celery_app(resolved_settings)
     event_dispatcher = EventDispatcher(
         celery_app=celery_instance,
         notification_service=notification_service,
+        automation_service=automation_service,
     )
     bind_job_service(job_service)
     bind_notification_service(notification_service)
+    bind_automation_service(automation_service)
+    bind_reminder_service(reminder_service)
     app.state.business_service = BusinessService(business_db, event_dispatcher=event_dispatcher)
     app.state.analytics_service = AnalyticsService(business_db)
     app.state.job_service = job_service
     app.state.notification_service = notification_service
+    app.state.automation_service = automation_service
+    app.state.reminder_service = reminder_service
+    app.state.activepieces_adapter = activepieces_adapter
     app.state.event_dispatcher = event_dispatcher
     app.state.celery_app = celery_instance
     app.state.redis_manager = redis_manager
@@ -237,6 +256,8 @@ def create_app(settings: Settings | None = None, *, redis_client: Any | None = N
     app.include_router(tasks.router)
     app.include_router(jobs.router)
     app.include_router(notifications.router)
+    app.include_router(automations.router)
+    app.include_router(automations.webhook_router)
     return app
 
 
