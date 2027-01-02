@@ -25,6 +25,7 @@ _JOB_LIFECYCLE_SERVICE: Any | None = None
 _NOTIFICATION_SERVICE: Any | None = None
 _AUTOMATION_SERVICE: Any | None = None
 _REMINDER_SERVICE: Any | None = None
+_AI_SERVICE: Any | None = None
 
 
 def bind_job_service(service: Any | None) -> None:
@@ -65,6 +66,16 @@ def bind_reminder_service(service: Any | None) -> None:
 
 def get_bound_reminder_service() -> Any | None:
     return _REMINDER_SERVICE
+
+
+def bind_ai_service(service: Any | None) -> None:
+    """Bind or clear the AiService instance used by async AI tasks."""
+    global _AI_SERVICE
+    _AI_SERVICE = service
+
+
+def get_bound_ai_service() -> Any | None:
+    return _AI_SERVICE
 
 
 class BuzzFlowBaseTask(Task):
@@ -209,6 +220,7 @@ def create_celery_app(settings: Settings | None = None) -> Celery:
             "app.workers.example_tasks",
             "app.workers.events",
             "app.workers.automation",
+            "app.workers.ai",
         ],
         task_cls=BuzzFlowBaseTask,
     )
@@ -241,6 +253,9 @@ def _init_worker_job_service(**_kwargs: Any) -> None:
     try:
         from app.db.business_db import BusinessDatabase
         from app.services.activepieces_adapter import ActivePiecesAdapter
+        from app.services.ai_service import AiService
+        from app.services.analytics_service import AnalyticsService
+        from app.services.anthropic_client import AnthropicClient
         from app.services.automation_service import AutomationService
         from app.services.job_service import JobService
         from app.services.notification_service import NotificationService
@@ -256,11 +271,14 @@ def _init_worker_job_service(**_kwargs: Any) -> None:
             business_db = BusinessDatabase(settings)
         notif_svc = NotificationService(business_db)
         adapter = ActivePiecesAdapter(settings)
+        analytics_svc = AnalyticsService(business_db)
+        anthropic_client = AnthropicClient(settings)
         bind_job_service(JobService(business_db))
         bind_notification_service(notif_svc)
         bind_automation_service(AutomationService(business_db, notif_svc, adapter))
         bind_reminder_service(ReminderService(business_db, notif_svc, settings))
-        logger.info("Bound JobService, NotificationService, AutomationService, and ReminderService for Celery worker.")
+        bind_ai_service(AiService(business_db, analytics_svc, anthropic_client, notif_svc))
+        logger.info("Bound JobService, NotificationService, AutomationService, ReminderService, and AiService.")
     except Exception as exc:
         logger.warning(
             "Celery worker started without JobService persistence (%s).",
@@ -275,6 +293,7 @@ def _shutdown_worker_job_service(**_kwargs: Any) -> None:
     bind_notification_service(None)
     bind_automation_service(None)
     bind_reminder_service(None)
+    bind_ai_service(None)
     if service is not None:
         business_db = getattr(service, "_db", None)
         if business_db is not None and hasattr(business_db, "dispose"):

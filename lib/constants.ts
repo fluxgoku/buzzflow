@@ -83,7 +83,7 @@ export const WORKFLOW_NAV_ITEMS: NavItem[] = [
     href: "/ai-assistant",
     icon: "ai",
     subtitle: "Your intelligent business assistant",
-    available: false,
+    available: true,
   },
 ];
 

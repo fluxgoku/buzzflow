@@ -281,6 +281,29 @@ class Settings:
         default_factory=lambda: int(os.getenv("AUTOMATION_REMINDER_MEETING_HOURS", "24"))
     )
 
+    # AI Integration — Anthropic Claude API (Step 14, strictly server-side)
+    ai_enabled: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("AI_ENABLED"), default=True)
+    )
+    anthropic_api_key: str = field(
+        default_factory=lambda: os.getenv("ANTHROPIC_API_KEY", "").strip()
+    )
+    anthropic_base_url: str = field(
+        default_factory=lambda: os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com").strip().rstrip("/")
+    )
+    anthropic_model: str = field(
+        default_factory=lambda: os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022").strip()
+    )
+    anthropic_api_version: str = field(
+        default_factory=lambda: os.getenv("ANTHROPIC_API_VERSION", "2023-06-01").strip()
+    )
+    anthropic_max_tokens: int = field(
+        default_factory=lambda: int(os.getenv("ANTHROPIC_MAX_TOKENS", "1024"))
+    )
+    anthropic_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("ANTHROPIC_TIMEOUT_SECONDS", "30.0"))
+    )
+
 
 def get_settings() -> Settings:
     return Settings()

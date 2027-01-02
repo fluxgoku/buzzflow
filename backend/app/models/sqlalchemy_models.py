@@ -521,3 +521,46 @@ class AutomationExecution(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Step 14 AI Interaction History (strictly workspace + user scoped)
+# ---------------------------------------------------------------------------
+
+
+class AiInteraction(Base):
+    __tablename__ = "ai_interactions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('SUCCESS', 'FAILURE', 'SKIPPED')",
+            name="ck_ai_interactions_status",
+        ),
+        CheckConstraint("input_tokens >= 0", name="ck_ai_interactions_in_tokens_nonneg"),
+        CheckConstraint("output_tokens >= 0", name="ck_ai_interactions_out_tokens_nonneg"),
+        Index(
+            "idx_ai_interactions_ws_user_created",
+            "workspace_id",
+            "user_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    feature: Mapped[str] = mapped_column(String(40), nullable=False)
+    prompt_summary: Mapped[str] = mapped_column(String(500), nullable=False)
+    response_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    provider: Mapped[str] = mapped_column(String(40), default="anthropic", nullable=False)
+    model: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="SUCCESS", nullable=False)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.api.routes import (
+    ai,
     analytics,
     auth,
     automations,
@@ -23,6 +24,7 @@ from app.api.routes import (
     workspaces,
 )
 from app.core.celery_app import (
+    bind_ai_service,
     bind_automation_service,
     bind_job_service,
     bind_notification_service,
@@ -35,7 +37,9 @@ from app.core.redis_client import RedisManager, RedisUnavailableError
 from app.db.business_db import BusinessDatabase
 from app.db.connection import Database
 from app.services.activepieces_adapter import ActivePiecesAdapter
+from app.services.ai_service import AiService
 from app.services.analytics_service import AnalyticsService
+from app.services.anthropic_client import AnthropicClient
 from app.services.auth_service import AuthService
 from app.services.automation_service import AutomationService
 from app.services.business_service import BusinessService
@@ -59,6 +63,7 @@ _API_RATE_LIMIT_PREFIXES = (
     "/api/v1/notifications",
     "/api/v1/automations",
     "/api/v1/webhooks",
+    "/api/v1/ai",
 )
 
 
@@ -88,6 +93,7 @@ def create_app(settings: Settings | None = None, *, redis_client: Any | None = N
             bind_notification_service(None)
             bind_automation_service(None)
             bind_reminder_service(None)
+            bind_ai_service(None)
             application.state.redis_manager.close()
             application.state.business_db.dispose()
 
@@ -133,12 +139,18 @@ def create_app(settings: Settings | None = None, *, redis_client: Any | None = N
         notification_service=notification_service,
         automation_service=automation_service,
     )
+    analytics_service = AnalyticsService(business_db)
+    anthropic_client = AnthropicClient(resolved_settings)
+    ai_service = AiService(business_db, analytics_service, anthropic_client, notification_service)
     bind_job_service(job_service)
     bind_notification_service(notification_service)
     bind_automation_service(automation_service)
     bind_reminder_service(reminder_service)
+    bind_ai_service(ai_service)
     app.state.business_service = BusinessService(business_db, event_dispatcher=event_dispatcher)
-    app.state.analytics_service = AnalyticsService(business_db)
+    app.state.analytics_service = analytics_service
+    app.state.ai_service = ai_service
+    app.state.anthropic_client = anthropic_client
     app.state.job_service = job_service
     app.state.notification_service = notification_service
     app.state.automation_service = automation_service
@@ -258,6 +270,7 @@ def create_app(settings: Settings | None = None, *, redis_client: Any | None = N
     app.include_router(notifications.router)
     app.include_router(automations.router)
     app.include_router(automations.webhook_router)
+    app.include_router(ai.router)
     return app
 
 
