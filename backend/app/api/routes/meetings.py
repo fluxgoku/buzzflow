@@ -77,11 +77,14 @@ def update_meeting(
     meeting_id: str,
     payload: MeetingUpdate,
     _csrf: None = Depends(verify_csrf_origin),
+    session: dict = Depends(get_current_session),
     membership: dict = Depends(require_workspace_access),
     service: BusinessService = Depends(get_business_service),
 ):
     try:
-        return service.update_meeting(membership["id"], meeting_id, payload)
+        return service.update_meeting(
+            membership["id"], meeting_id, payload, actor_user_id=session["user"]["id"]
+        )
     except BusinessRuleError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 

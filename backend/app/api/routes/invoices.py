@@ -79,11 +79,14 @@ def update_invoice(
     invoice_id: str,
     payload: InvoiceUpdate,
     _csrf: None = Depends(verify_csrf_origin),
+    session: dict = Depends(get_current_session),
     membership: dict = Depends(require_workspace_access),
     service: BusinessService = Depends(get_business_service),
 ):
     try:
-        return service.update_invoice(membership["id"], invoice_id, payload)
+        return service.update_invoice(
+            membership["id"], invoice_id, payload, actor_user_id=session["user"]["id"]
+        )
     except BusinessRuleError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 

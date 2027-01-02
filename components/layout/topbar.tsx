@@ -2,11 +2,23 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ALL_NAV_ITEMS } from "@/lib/constants";
-import { BellIcon, LogOutIcon, MenuIcon, MoonIcon, ShieldCheckIcon, SunIcon } from "@/components/shared/icons";
+import { appConfig } from "@/lib/config";
+import {
+  BellIcon,
+  CheckIcon,
+  LogOutIcon,
+  MenuIcon,
+  MoonIcon,
+  RefreshCwIcon,
+  ShieldCheckIcon,
+  SunIcon,
+  XIcon,
+} from "@/components/shared/icons";
 import { useBuzzFlowData } from "@/components/providers/buzzflow-data-provider";
 import { useAuth } from "@/features/auth/hooks/use-auth";
+import { notificationsApi, type NotificationItem } from "@/services/notifications-api";
 import { useTheme } from "./theme-provider";
 import { WorkspaceSwitcher, type WorkspaceOption } from "./workspace-switcher";
 
@@ -22,6 +34,13 @@ function getActiveMeta(pathname: string) {
       subtitle: "Business management workspace",
     }
   );
+}
+
+function getSafeHref(metadata: Record<string, unknown> | undefined): string | null {
+  const raw = metadata?.href;
+  if (typeof raw !== "string") return null;
+  if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
+  return null;
 }
 
 interface TopbarProps {
@@ -50,52 +69,202 @@ export function Topbar({
   const { invoices, meetings, tasks } = useBuzzFlowData();
   const meta = getActiveMeta(pathname);
 
-  const invoicePriority: Record<string, number> = {
-    Overdue: 0,
-    "Partially Paid": 1,
-    Pending: 2,
-  };
+  const liveNotificationsEnabled =
+    !appConfig.useMockData &&
+    Boolean(appConfig.apiBaseUrl) &&
+    status === "authenticated" &&
+    Boolean(selectedWorkspaceId);
 
-  const notifications = [
-    ...invoices
-      .filter((inv) => inv.status !== "Paid" && inv.status !== "Draft")
-      .sort((a, b) => (invoicePriority[a.status] ?? 9) - (invoicePriority[b.status] ?? 9))
-      .slice(0, 1)
-      .map((inv) => ({
-        id: `inv-${inv.id}`,
-        title:
-          inv.status === "Overdue"
-            ? "Invoice overdue"
-            : inv.status === "Partially Paid"
-              ? "Invoice partially paid"
-              : "Invoice pending",
-        detail: `${inv.invoiceNo} · ${inv.customer}`,
-        href: "/invoices",
-      })),
-    ...meetings
-      .filter((mtg) => mtg.status === "Upcoming")
-      .slice(0, 1)
-      .map((mtg) => ({
-        id: `mtg-${mtg.id}`,
-        title: "Upcoming meeting",
-        detail: `${mtg.title} · ${mtg.customer}`,
-        href: "/meetings",
-      })),
-    ...tasks
-      .filter((task) => task.status !== "Completed")
-      .slice(0, 1)
-      .map((task) => ({
-        id: `tsk-${task.id}`,
-        title: "Task priority",
-        detail: task.title,
-        href: "/tasks",
-      })),
-  ];
+  const mockNotifications = useMemo<NotificationItem[]>(() => {
+    const invoicePriority: Record<string, number> = {
+      Overdue: 0,
+      "Partially Paid": 1,
+      Pending: 2,
+    };
+    const nowIso = null;
+    return [
+      ...invoices
+        .filter((inv) => inv.status !== "Paid" && inv.status !== "Draft")
+        .sort((a, b) => (invoicePriority[a.status] ?? 9) - (invoicePriority[b.status] ?? 9))
+        .slice(0, 1)
+        .map<NotificationItem>((inv) => ({
+          id: `inv-${inv.id}`,
+          title:
+            inv.status === "Overdue"
+              ? "Invoice overdue"
+              : inv.status === "Partially Paid"
+                ? "Invoice partially paid"
+                : "Invoice pending",
+          message: `${inv.invoiceNo} · ${inv.customer}`,
+          notification_type: inv.status === "Overdue" ? "warning" : "info",
+          category: "invoice",
+          priority: inv.status === "Overdue" ? "high" : "normal",
+          is_read: false,
+          read_at: null,
+          metadata: { href: "/invoices" },
+          created_at: nowIso,
+          updated_at: nowIso,
+        })),
+      ...meetings
+        .filter((mtg) => mtg.status === "Upcoming")
+        .slice(0, 1)
+        .map<NotificationItem>((mtg) => ({
+          id: `mtg-${mtg.id}`,
+          title: "Upcoming meeting",
+          message: `${mtg.title} · ${mtg.customer}`,
+          notification_type: "info",
+          category: "meeting",
+          priority: "normal",
+          is_read: false,
+          read_at: null,
+          metadata: { href: "/meetings" },
+          created_at: nowIso,
+          updated_at: nowIso,
+        })),
+      ...tasks
+        .filter((task) => task.status !== "Completed")
+        .slice(0, 1)
+        .map<NotificationItem>((task) => ({
+          id: `tsk-${task.id}`,
+          title: "Task priority",
+          message: task.title,
+          notification_type: "info",
+          category: "task",
+          priority: "normal",
+          is_read: false,
+          read_at: null,
+          metadata: { href: "/tasks" },
+          created_at: nowIso,
+          updated_at: nowIso,
+        })),
+    ];
+  }, [invoices, meetings, tasks]);
 
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [readAll, setReadAll] = useState(false);
-  const unreadCount = readAll ? 0 : notifications.length;
+
+  // Mock-mode local read/dismiss tracking
+  const [mockReadIds, setMockReadIds] = useState<string[]>([]);
+  const [mockDismissedIds, setMockDismissedIds] = useState<string[]>([]);
+
+  // Live API-mode state
+  const [apiItems, setApiItems] = useState<NotificationItem[]>([]);
+  const [apiUnread, setApiUnread] = useState(0);
+  const [apiLoading, setApiLoading] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+
+  const loadNotifications = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!liveNotificationsEnabled) return;
+      setApiLoading(true);
+      setApiError(null);
+      try {
+        const [listRes, countRes] = await Promise.all([
+          notificationsApi.list(selectedWorkspaceId, { page: 1, page_size: 15 }, signal),
+          notificationsApi.unreadCount(selectedWorkspaceId, signal),
+        ]);
+        if (signal?.aborted) return;
+        setApiItems(listRes.items);
+        setApiUnread(countRes.unread_count);
+      } catch (err) {
+        if (signal?.aborted) return;
+        setApiError(err instanceof Error ? err.message : "Failed to load notifications.");
+      } finally {
+        if (!signal?.aborted) setApiLoading(false);
+      }
+    },
+    [liveNotificationsEnabled, selectedWorkspaceId]
+  );
+
+  useEffect(() => {
+    if (!liveNotificationsEnabled) return;
+    const controller = new AbortController();
+
+    Promise.all([
+      notificationsApi.list(selectedWorkspaceId, { page: 1, page_size: 15 }, controller.signal),
+      notificationsApi.unreadCount(selectedWorkspaceId, controller.signal),
+    ])
+      .then(([listRes, countRes]) => {
+        if (controller.signal.aborted) return;
+        setApiItems(listRes.items);
+        setApiUnread(countRes.unread_count);
+        setApiError(null);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setApiError(err instanceof Error ? err.message : "Failed to load notifications.");
+      });
+
+    // Lightweight 30s polling while signed in (no WebSockets needed yet).
+    const interval = window.setInterval(() => {
+      void notificationsApi
+        .unreadCount(selectedWorkspaceId)
+        .then((res) => setApiUnread(res.unread_count))
+        .catch(() => {});
+    }, 30_000);
+
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+    };
+  }, [liveNotificationsEnabled, selectedWorkspaceId]);
+
+  const visibleNotifications = useMemo<NotificationItem[]>(() => {
+    if (liveNotificationsEnabled) return apiItems;
+    const dismissed = new Set(mockDismissedIds);
+    const read = new Set(mockReadIds);
+    return mockNotifications
+      .filter((n) => !dismissed.has(n.id))
+      .map((n) => ({ ...n, is_read: read.has(n.id) }));
+  }, [liveNotificationsEnabled, apiItems, mockNotifications, mockDismissedIds, mockReadIds]);
+
+  const unreadCount = liveNotificationsEnabled
+    ? apiUnread
+    : visibleNotifications.filter((n) => !n.is_read).length;
+
+  const handleMarkRead = async (id: string) => {
+    if (!liveNotificationsEnabled) {
+      setMockReadIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      return;
+    }
+    try {
+      const updated = await notificationsApi.markAsRead(selectedWorkspaceId, id);
+      setApiItems((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      setApiUnread((prev) => Math.max(0, prev - 1));
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : "Could not mark notification as read.");
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    if (!liveNotificationsEnabled) {
+      setMockReadIds(mockNotifications.map((n) => n.id));
+      return;
+    }
+    try {
+      await notificationsApi.markAllAsRead(selectedWorkspaceId);
+      setApiItems((prev) => prev.map((item) => ({ ...item, is_read: true })));
+      setApiUnread(0);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : "Could not mark all notifications as read.");
+    }
+  };
+
+  const handleDelete = async (item: NotificationItem) => {
+    if (!liveNotificationsEnabled) {
+      setMockDismissedIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+      return;
+    }
+    try {
+      await notificationsApi.remove(selectedWorkspaceId, item.id);
+      setApiItems((prev) => prev.filter((n) => n.id !== item.id));
+      if (!item.is_read) {
+        setApiUnread((prev) => Math.max(0, prev - 1));
+      }
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : "Could not delete notification.");
+    }
+  };
 
   const notifRef = useRef<HTMLDivElement>(null);
   const notifTriggerRef = useRef<HTMLButtonElement>(null);
@@ -198,10 +367,14 @@ export function Topbar({
             ref={notifTriggerRef}
             type="button"
             onClick={() => {
-              setNotificationsOpen((open) => !open);
+              const nextOpen = !notificationsOpen;
+              setNotificationsOpen(nextOpen);
               setProfileOpen(false);
+              if (nextOpen && liveNotificationsEnabled) {
+                void loadNotifications();
+              }
             }}
-            aria-label="Notifications"
+            aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : "Notifications"}
             aria-expanded={notificationsOpen}
             aria-haspopup="true"
             className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-muted transition hover:border-border-strong hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -210,8 +383,10 @@ export function Topbar({
             {unreadCount > 0 && (
               <span
                 aria-hidden="true"
-                className="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent"
-              />
+                className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-accent-foreground shadow-sm"
+              >
+                {unreadCount > 9 ? "9+" : unreadCount}
+              </span>
             )}
           </button>
 
@@ -222,39 +397,133 @@ export function Topbar({
               className="absolute right-0 top-[calc(100%+8px)] z-30 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-surface-elevated p-3 shadow-2xl"
             >
               <div className="mb-2 flex items-center justify-between px-2 pt-1">
-                <p className="text-sm font-semibold">Notifications</p>
-                {unreadCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setReadAll(true)}
-                    className="rounded text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    Mark all read
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-semibold">Notifications</p>
+                  {unreadCount > 0 && (
+                    <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                      {unreadCount} new
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {liveNotificationsEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => void loadNotifications()}
+                      aria-label="Refresh notifications"
+                      title="Refresh notifications"
+                      className="rounded p-1 text-muted transition hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <RefreshCwIcon className={`h-3.5 w-3.5 ${apiLoading ? "animate-spin" : ""}`} />
+                    </button>
+                  )}
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleMarkAllRead()}
+                      className="rounded text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="space-y-1">
-                {notifications.length > 0 ? (
-                  notifications.map((item) => (
-                    <Link
-                      key={item.id}
-                      href={item.href}
-                      onClick={() => setNotificationsOpen(false)}
-                      className="block rounded-xl px-2.5 py-2.5 transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <p className="text-sm font-medium">{item.title}</p>
-                      <p className="mt-0.5 text-xs text-muted">{item.detail}</p>
-                    </Link>
-                  ))
+              {apiError && (
+                <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-danger-bg bg-danger-bg/40 px-2.5 py-2 text-xs text-danger-fg">
+                  <span className="truncate">{apiError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadNotifications()}
+                    className="shrink-0 font-medium underline"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              <div className="max-h-80 space-y-1 overflow-y-auto">
+                {apiLoading && visibleNotifications.length === 0 ? (
+                  <p className="px-2.5 py-6 text-center text-xs text-muted">
+                    Loading notifications…
+                  </p>
+                ) : visibleNotifications.length > 0 ? (
+                  visibleNotifications.map((item) => {
+                    const href = getSafeHref(item.metadata);
+                    return (
+                      <div
+                        key={item.id}
+                        className={`group flex items-start gap-2 rounded-xl px-2.5 py-2.5 transition ${
+                          item.is_read
+                            ? "opacity-75 hover:bg-surface-muted"
+                            : "bg-accent-soft/35 hover:bg-accent-soft/55"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                            item.is_read ? "bg-transparent" : "bg-accent"
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          {href ? (
+                            <Link
+                              href={href}
+                              onClick={() => {
+                                if (!item.is_read) void handleMarkRead(item.id);
+                                setNotificationsOpen(false);
+                              }}
+                              className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <p className="truncate text-sm font-medium">{item.title}</p>
+                              <p className="mt-0.5 line-clamp-2 text-xs text-muted">
+                                {item.message}
+                              </p>
+                            </Link>
+                          ) : (
+                            <>
+                              <p className="truncate text-sm font-medium">{item.title}</p>
+                              <p className="mt-0.5 line-clamp-2 text-xs text-muted">
+                                {item.message}
+                              </p>
+                            </>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          {!item.is_read && (
+                            <button
+                              type="button"
+                              onClick={() => void handleMarkRead(item.id)}
+                              aria-label="Mark as read"
+                              title="Mark as read"
+                              className="rounded-lg p-1 text-muted transition hover:bg-surface-muted hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <CheckIcon className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(item)}
+                            aria-label="Dismiss notification"
+                            title="Dismiss"
+                            className="rounded-lg p-1 text-muted transition hover:bg-surface-muted hover:text-danger-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <XIcon className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
                 ) : (
-                  <p className="px-2.5 py-4 text-center text-xs text-muted">
+                  <p className="px-2.5 py-6 text-center text-xs text-muted">
                     You&apos;re all caught up.
                   </p>
                 )}
               </div>
               <p className="mt-2 border-t border-border px-2 pt-2 text-[11px] text-muted">
-                Synced with your workspace records.
+                {liveNotificationsEnabled
+                  ? "Synced with workspace notifications API."
+                  : "Preview mode · derived from workspace records."}
               </p>
             </div>
           )}

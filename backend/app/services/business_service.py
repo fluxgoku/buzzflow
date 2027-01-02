@@ -4,6 +4,8 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
+from typing import Any
+
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -174,8 +176,30 @@ class BusinessService:
     Every query strictly filters by the server-verified `workspace_id`.
     """
 
-    def __init__(self, db: BusinessDatabase) -> None:
+    def __init__(self, db: BusinessDatabase, event_dispatcher: Any | None = None) -> None:
         self.db = db
+        self._event_dispatcher = event_dispatcher
+
+    def _emit_event(
+        self,
+        *,
+        event_type: str,
+        workspace_id: str,
+        actor_user_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        """Emit an internal event safely AFTER commit; never fails CRUD calls."""
+        if self._event_dispatcher is None:
+            return
+        try:
+            self._event_dispatcher.emit(
+                event_type=event_type,
+                workspace_id=workspace_id,
+                actor_user_id=actor_user_id,
+                payload=payload or {},
+            )
+        except Exception:
+            pass
 
     def _require_customer(
         self, session: Session, workspace_id: str, customer_id: str
@@ -354,10 +378,21 @@ class BusinessService:
                     "A customer with this email already exists in this workspace.", 409
                 ) from exc
             session.refresh(customer)
-            return _serialize_customer(customer)
+            result = _serialize_customer(customer)
+        self._emit_event(
+            event_type="customer.created",
+            workspace_id=workspace_id,
+            actor_user_id=user_id,
+            payload={"entity_id": result["id"], "label": result["name"]},
+        )
+        return result
 
     def update_customer(
-        self, workspace_id: str, customer_id: str, payload: CustomerUpdate
+        self,
+        workspace_id: str,
+        customer_id: str,
+        payload: CustomerUpdate,
+        actor_user_id: str | None = None,
     ) -> dict:
         with self.db.session() as session:
             customer = self._require_customer(session, workspace_id, customer_id)
@@ -391,7 +426,14 @@ class BusinessService:
                     409,
                 ) from exc
             session.refresh(customer)
-            return _serialize_customer(customer)
+            result = _serialize_customer(customer)
+        self._emit_event(
+            event_type="customer.updated",
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            payload={"entity_id": result["id"], "label": result["name"]},
+        )
+        return result
 
     def delete_customer(self, workspace_id: str, customer_id: str) -> None:
         with self.db.session() as session:
@@ -603,15 +645,32 @@ class BusinessService:
                     f"Invoice number {inv_no} already exists in this workspace.", 409
                 ) from exc
             session.refresh(invoice)
-            return _serialize_invoice(invoice, customer.name, Decimal("0.00"))
+            result = _serialize_invoice(invoice, customer.name, Decimal("0.00"))
+        self._emit_event(
+            event_type="invoice.created",
+            workspace_id=workspace_id,
+            actor_user_id=user_id,
+            payload={
+                "entity_id": result["id"],
+                "label": result["invoice_number"],
+                "secondary": result["customer_name"],
+                "amount": result["total"],
+            },
+        )
+        return result
 
     def update_invoice(
-        self, workspace_id: str, invoice_id: str, payload: InvoiceUpdate
+        self,
+        workspace_id: str,
+        invoice_id: str,
+        payload: InvoiceUpdate,
+        actor_user_id: str | None = None,
     ) -> dict:
         with self.db.session() as session:
             inv = self._require_invoice(
                 session, workspace_id, invoice_id, for_update=True, with_items=True
             )
+            prev_status = inv.status
             data = payload.model_dump(exclude_unset=True)
 
             customer = self._require_customer(
@@ -738,7 +797,31 @@ class BusinessService:
 
             session.commit()
             session.refresh(inv)
-            return _serialize_invoice(inv, customer.name, paid_total)
+            result = _serialize_invoice(inv, customer.name, paid_total)
+        self._emit_event(
+            event_type="invoice.updated",
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            payload={
+                "entity_id": result["id"],
+                "label": result["invoice_number"],
+                "secondary": result["customer_name"],
+                "status": result["status"],
+            },
+        )
+        if prev_status != "Paid" and result["status"] == "Paid":
+            self._emit_event(
+                event_type="invoice.paid",
+                workspace_id=workspace_id,
+                actor_user_id=actor_user_id,
+                payload={
+                    "entity_id": result["id"],
+                    "label": result["invoice_number"],
+                    "secondary": result["customer_name"],
+                    "amount": result["total"],
+                },
+            )
+        return result
 
     def delete_invoice(self, workspace_id: str, invoice_id: str) -> None:
         with self.db.session() as session:
@@ -861,6 +944,7 @@ class BusinessService:
             invoice = self._require_invoice(
                 session, workspace_id, payload.invoice_id, for_update=True
             )
+            prev_inv_status = invoice.status
             if invoice.status == "Draft":
                 raise BusinessRuleError(
                     "Cannot record a payment against a Draft invoice. Issue the invoice first.",
@@ -908,12 +992,41 @@ class BusinessService:
             session.add(payment)
             session.flush()
             self._reconcile_invoice_status(session, workspace_id, invoice)
+            new_inv_status = invoice.status
             session.commit()
             session.refresh(payment)
-            return _serialize_payment(payment, invoice.invoice_number, customer.name)
+            result = _serialize_payment(payment, invoice.invoice_number, customer.name)
+        if result["status"] == "Paid":
+            self._emit_event(
+                event_type="payment.received",
+                workspace_id=workspace_id,
+                actor_user_id=user_id,
+                payload={
+                    "entity_id": result["id"],
+                    "label": result["invoice_number"],
+                    "secondary": result["customer_name"],
+                    "amount": result["amount"],
+                },
+            )
+        if prev_inv_status != "Paid" and new_inv_status == "Paid":
+            self._emit_event(
+                event_type="invoice.paid",
+                workspace_id=workspace_id,
+                actor_user_id=user_id,
+                payload={
+                    "entity_id": result["invoice_id"],
+                    "label": result["invoice_number"],
+                    "secondary": result["customer_name"],
+                },
+            )
+        return result
 
     def update_payment(
-        self, workspace_id: str, payment_id: str, payload: PaymentUpdate
+        self,
+        workspace_id: str,
+        payment_id: str,
+        payload: PaymentUpdate,
+        actor_user_id: str | None = None,
     ) -> dict:
         with self.db.session() as session:
             payment = session.scalar(
@@ -951,6 +1064,8 @@ class BusinessService:
             invoice_total = to_decimal_money(target_invoice.total)
             remaining = max(Decimal("0.00"), invoice_total - paid_excl)
 
+            prev_status = payment.status
+            prev_inv_status = target_invoice.status
             if new_status == "Paid" and new_amount > remaining:
                 raise BusinessRuleError(
                     f"Payment exceeds the remaining balance of ₹{remaining}.",
@@ -990,11 +1105,36 @@ class BusinessService:
             customer = self._require_customer(
                 session, workspace_id, target_invoice.customer_id
             )
+            new_inv_status = target_invoice.status
             session.commit()
             session.refresh(payment)
-            return _serialize_payment(
+            result = _serialize_payment(
                 payment, target_invoice.invoice_number, customer.name
             )
+        if prev_status != "Paid" and result["status"] == "Paid":
+            self._emit_event(
+                event_type="payment.received",
+                workspace_id=workspace_id,
+                actor_user_id=actor_user_id,
+                payload={
+                    "entity_id": result["id"],
+                    "label": result["invoice_number"],
+                    "secondary": result["customer_name"],
+                    "amount": result["amount"],
+                },
+            )
+        if prev_inv_status != "Paid" and new_inv_status == "Paid":
+            self._emit_event(
+                event_type="invoice.paid",
+                workspace_id=workspace_id,
+                actor_user_id=actor_user_id,
+                payload={
+                    "entity_id": result["invoice_id"],
+                    "label": result["invoice_number"],
+                    "secondary": result["customer_name"],
+                },
+            )
+        return result
 
     def delete_payment(self, workspace_id: str, payment_id: str) -> None:
         with self.db.session() as session:
@@ -1087,7 +1227,18 @@ class BusinessService:
                 if m.customer_id
                 else ""
             )
-            return _serialize_meeting(m, cust_name)
+            result = _serialize_meeting(m, cust_name)
+        self._emit_event(
+            event_type="meeting.updated",
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            payload={
+                "entity_id": result["id"],
+                "label": result["title"],
+                "status": result["status"],
+            },
+        )
+        return result
 
     def create_meeting(
         self, workspace_id: str, user_id: str, payload: MeetingCreate
@@ -1123,10 +1274,25 @@ class BusinessService:
             session.add(m)
             session.commit()
             session.refresh(m)
-            return _serialize_meeting(m, cust_name)
+            result = _serialize_meeting(m, cust_name)
+        self._emit_event(
+            event_type="meeting.created",
+            workspace_id=workspace_id,
+            actor_user_id=user_id,
+            payload={
+                "entity_id": result["id"],
+                "label": result["title"],
+                "secondary": f"{result['meeting_date']} {result['start_time']}",
+            },
+        )
+        return result
 
     def update_meeting(
-        self, workspace_id: str, meeting_id: str, payload: MeetingUpdate
+        self,
+        workspace_id: str,
+        meeting_id: str,
+        payload: MeetingUpdate,
+        actor_user_id: str | None = None,
     ) -> dict:
         with self.db.session() as session:
             m = session.scalar(
@@ -1178,7 +1344,18 @@ class BusinessService:
                 if m.customer_id
                 else ""
             )
-            return _serialize_meeting(m, cust_name)
+            result = _serialize_meeting(m, cust_name)
+        self._emit_event(
+            event_type="meeting.updated",
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            payload={
+                "entity_id": result["id"],
+                "label": result["title"],
+                "status": result["status"],
+            },
+        )
+        return result
 
     def delete_meeting(self, workspace_id: str, meeting_id: str) -> None:
         with self.db.session() as session:
@@ -1304,10 +1481,28 @@ class BusinessService:
             session.add(t)
             session.commit()
             session.refresh(t)
-            return _serialize_task(t, cust_name)
+            result = _serialize_task(t, cust_name)
+        self._emit_event(
+            event_type="task.created",
+            workspace_id=workspace_id,
+            actor_user_id=user_id,
+            payload={"entity_id": result["id"], "label": result["title"]},
+        )
+        if result["status"] == "Completed":
+            self._emit_event(
+                event_type="task.completed",
+                workspace_id=workspace_id,
+                actor_user_id=user_id,
+                payload={"entity_id": result["id"], "label": result["title"]},
+            )
+        return result
 
     def update_task(
-        self, workspace_id: str, task_id: str, payload: TaskUpdate
+        self,
+        workspace_id: str,
+        task_id: str,
+        payload: TaskUpdate,
+        actor_user_id: str | None = None,
     ) -> dict:
         with self.db.session() as session:
             t = session.scalar(
@@ -1315,6 +1510,7 @@ class BusinessService:
             )
             if t is None:
                 raise BusinessRuleError("Task not found in this workspace.", 404)
+            prev_status = t.status
             data = payload.model_dump(exclude_unset=True)
 
             if "customer_id" in data:
@@ -1355,7 +1551,15 @@ class BusinessService:
                 if t.customer_id
                 else ""
             )
-            return _serialize_task(t, cust_name)
+            result = _serialize_task(t, cust_name)
+        if prev_status != "Completed" and result["status"] == "Completed":
+            self._emit_event(
+                event_type="task.completed",
+                workspace_id=workspace_id,
+                actor_user_id=actor_user_id,
+                payload={"entity_id": result["id"], "label": result["title"]},
+            )
+        return result
 
     def delete_task(self, workspace_id: str, task_id: str) -> None:
         with self.db.session() as session:

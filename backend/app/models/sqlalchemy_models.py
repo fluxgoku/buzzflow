@@ -383,3 +383,64 @@ class BackgroundJob(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Step 11 Notification Infrastructure (workspace + recipient scoped)
+# ---------------------------------------------------------------------------
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "recipient_user_id",
+            "dedupe_key",
+            name="uq_notifications_ws_recipient_dedupe",
+        ),
+        CheckConstraint(
+            "notification_type IN ('info', 'success', 'warning', 'error')",
+            name="ck_notifications_type",
+        ),
+        CheckConstraint(
+            "category IN ('customer', 'invoice', 'payment', 'meeting', 'task', 'system')",
+            name="ck_notifications_category",
+        ),
+        CheckConstraint(
+            "priority IN ('low', 'normal', 'high', 'urgent')",
+            name="ck_notifications_priority",
+        ),
+        Index(
+            "idx_notifications_ws_recipient_read",
+            "workspace_id",
+            "recipient_user_id",
+            "is_read",
+        ),
+        Index(
+            "idx_notifications_ws_recipient_created",
+            "workspace_id",
+            "recipient_user_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    recipient_user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    message: Mapped[str] = mapped_column(String(500), nullable=False)
+    notification_type: Mapped[str] = mapped_column(String(32), default="info", nullable=False)
+    category: Mapped[str] = mapped_column(String(40), default="system", nullable=False)
+    priority: Mapped[str] = mapped_column(String(20), default="normal", nullable=False)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    # Strictly sanitized JSON metadata capped at 2 KB (never secrets or raw PII).
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
