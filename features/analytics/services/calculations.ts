@@ -110,6 +110,27 @@ export function buildDateRange(
     };
   }
 
+  if (key === "90d") {
+    const start = new Date(safeEnd);
+    start.setDate(safeEnd.getDate() - 89);
+    return {
+      key,
+      label: "Last 90 days",
+      startIso: formatIsoDateLocal(start),
+      endIso: formatIsoDateLocal(safeEnd),
+    };
+  }
+
+  if (key === "6m") {
+    const start = new Date(safeEnd.getFullYear(), safeEnd.getMonth() - 5, 1);
+    return {
+      key,
+      label: "Last 6 months",
+      startIso: formatIsoDateLocal(start),
+      endIso: formatIsoDateLocal(safeEnd),
+    };
+  }
+
   const start = new Date(safeEnd.getFullYear(), safeEnd.getMonth() - 11, 1);
   return {
     key: "12m",
@@ -296,7 +317,7 @@ function createEmptyBuckets(bounds: DateRangeBounds): Map<string, {
   const end = parseIsoDateLocal(bounds.endIso);
   if (!start || !end) return buckets;
 
-  if (bounds.key === "12m") {
+  if (bounds.key === "12m" || bounds.key === "6m") {
     const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
     while (cursor <= end) {
       const isoKey = formatYearMonthLocal(cursor);
@@ -340,7 +361,8 @@ function aggregateByBuckets(
   for (const item of items) {
     const isoDate = extractIsoDate(item.date);
     if (!isoDate || isoDate < bounds.startIso || isoDate > bounds.endIso) continue;
-    const key = bounds.key === "12m" ? isoDate.slice(0, 7) : isoDate;
+    const key =
+      bounds.key === "12m" || bounds.key === "6m" ? isoDate.slice(0, 7) : isoDate;
     const bucket = buckets.get(key);
     if (!bucket) continue;
 

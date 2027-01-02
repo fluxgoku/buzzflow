@@ -12,6 +12,8 @@ interface DateRangeControlProps {
 const OPTIONS: Array<{ key: DateRangeKey; label: string }> = [
   { key: "7d", label: "7 days" },
   { key: "30d", label: "30 days" },
+  { key: "90d", label: "90 days" },
+  { key: "6m", label: "6 months" },
   { key: "12m", label: "12 months" },
 ];
 

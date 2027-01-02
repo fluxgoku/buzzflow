@@ -285,6 +285,25 @@ export function ShieldCheckIcon(props: IconProps) {
   );
 }
 
+export function DownloadIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" x2="12" y1="15" y2="3" />
+    </BaseIcon>
+  );
+}
+
+export function TrendingUpIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+      <polyline points="16 7 22 7 22 13" />
+    </BaseIcon>
+  );
+}
+
 export function NavIcon({ name, className }: { name: NavIconKey; className?: string }) {
   switch (name) {
     case "overview":

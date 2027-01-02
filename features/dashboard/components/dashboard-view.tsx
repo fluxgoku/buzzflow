@@ -46,6 +46,9 @@ const STATUS_ORDER: Array<{
 
 export function DashboardView() {
   const {
+    dataMode,
+    isLoading,
+    error,
     range,
     setRange,
     snapshot,
@@ -167,12 +170,43 @@ export function DashboardView() {
 
       {lastRefreshedLabel && (
         <p className="-mt-5 mb-6 text-xs text-muted">
-          Recalculated from local workspace state at {lastRefreshedLabel}.
+          {dataMode === "api" ? "Refreshed from backend API" : "Recalculated from local workspace state"} at {lastRefreshedLabel}.
         </p>
       )}
 
+      {dataMode === "api" && isLoading && (
+        <div
+          role="status"
+          className="mb-6 rounded-xl border border-border bg-surface-subtle px-4 py-3 text-xs font-medium text-muted"
+        >
+          Loading dashboard summary from backend...
+        </div>
+      )}
+
+      {dataMode === "api" && error && !isLoading && (
+        <div
+          role="alert"
+          className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-4 py-3 text-xs font-medium text-danger-fg"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={handleRefresh}
+            className="rounded-lg border border-danger-border bg-surface px-3 py-1 font-semibold text-foreground transition hover:bg-surface-muted"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* B. KPI Cards (6 clickable, zero fabricated growth percentages) */}
-      <div className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div
+        aria-busy={dataMode === "api" && isLoading}
+        className={cn(
+          "mb-7 grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 xl:grid-cols-3",
+          dataMode === "api" && isLoading && "opacity-70"
+        )}
+      >
         <StatCard
           label="Total Customers"
           value={snapshot.customers.totalCustomers}
@@ -185,7 +219,7 @@ export function DashboardView() {
         <StatCard
           label="Total Invoices"
           value={snapshot.invoices.totalInvoices}
-          helper={`${snapshot.invoicesInRangeCount} issued in ${snapshot.range.label.toLowerCase()}`}
+          helper={`${formatCurrency(snapshot.invoices.totalInvoiced)} billed · ${snapshot.invoicesInRangeCount} in ${snapshot.range.label.toLowerCase()}`}
           helperTone="accent"
           icon={FileTextIcon}
           iconTone="accent"
@@ -249,6 +283,17 @@ export function DashboardView() {
               <p className="text-lg font-bold tracking-tight">
                 {formatCurrency(snapshot.collectedInRange)}
               </p>
+              {snapshot.growthPercentage !== undefined && snapshot.growthPercentage !== null && (
+                <p
+                  className={cn(
+                    "text-[11px] font-semibold",
+                    snapshot.growthPercentage >= 0 ? "text-success-fg" : "text-danger-fg"
+                  )}
+                >
+                  {snapshot.growthPercentage >= 0 ? "+" : ""}
+                  {snapshot.growthPercentage}% vs previous period
+                </p>
+              )}
               <Link
                 href="/analytics"
                 className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline"

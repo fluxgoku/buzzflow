@@ -1,6 +1,6 @@
 import type { EntityId, InvoiceStatus } from "@/types";
 
-export type DateRangeKey = "7d" | "30d" | "12m";
+export type DateRangeKey = "7d" | "30d" | "90d" | "6m" | "12m";
 
 export interface DateRangeBounds {
   key: DateRangeKey;
@@ -104,6 +104,8 @@ export interface AnalyticsSnapshot {
   range: DateRangeBounds;
   collectedInRange: number;
   collectedCountInRange: number;
+  previousPeriodCollected?: number | null;
+  growthPercentage?: number | null;
   averageCollectedPayment: number;
   allTimeCollected: number;
   allTimePaidPaymentsCount: number;
