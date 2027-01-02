@@ -13,3 +13,6 @@ pytest==9.2.0
 
 # Distributed rate-limiting client:
 redis==8.2.1
+
+# Background job queue (Step 10):
+celery==5.7.0

@@ -189,6 +189,69 @@ class Settings:
         default_factory=lambda: int(os.getenv("RL_API_WINDOW_SECONDS", "60"))
     )
 
+    # Celery background job infrastructure (Step 10)
+    celery_broker_url: str = field(
+        default_factory=lambda: (
+            os.getenv("CELERY_BROKER_URL", "").strip()
+            or os.getenv("REDIS_URL", "").strip()
+        )
+    )
+    celery_result_backend: str = field(
+        default_factory=lambda: (
+            os.getenv("CELERY_RESULT_BACKEND", "").strip()
+            or os.getenv("CELERY_BROKER_URL", "").strip()
+            or os.getenv("REDIS_URL", "").strip()
+        )
+    )
+    celery_default_queue: str = field(
+        default_factory=lambda: os.getenv("CELERY_DEFAULT_QUEUE", "buzzflow").strip() or "buzzflow"
+    )
+    celery_worker_prefetch_multiplier: int = field(
+        default_factory=lambda: int(os.getenv("CELERY_WORKER_PREFETCH_MULTIPLIER", "1"))
+    )
+    celery_task_acks_late: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("CELERY_TASK_ACKS_LATE"), default=True)
+    )
+    celery_task_reject_on_worker_lost: bool = field(
+        default_factory=lambda: _parse_bool(
+            os.getenv("CELERY_TASK_REJECT_ON_WORKER_LOST"), default=True
+        )
+    )
+    celery_result_expires_seconds: int = field(
+        default_factory=lambda: int(os.getenv("CELERY_RESULT_EXPIRES_SECONDS", "86400"))
+    )
+    celery_task_soft_time_limit_seconds: int = field(
+        default_factory=lambda: int(os.getenv("CELERY_TASK_SOFT_TIME_LIMIT_SECONDS", "60"))
+    )
+    celery_task_time_limit_seconds: int = field(
+        default_factory=lambda: int(os.getenv("CELERY_TASK_TIME_LIMIT_SECONDS", "120"))
+    )
+    celery_broker_connection_timeout_seconds: float = field(
+        default_factory=lambda: float(
+            os.getenv("CELERY_BROKER_CONNECTION_TIMEOUT_SECONDS", "5.0")
+        )
+    )
+    celery_broker_connection_retry_on_startup: bool = field(
+        default_factory=lambda: _parse_bool(
+            os.getenv("CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP"), default=True
+        )
+    )
+    celery_broker_connection_max_retries: int = field(
+        default_factory=lambda: int(os.getenv("CELERY_BROKER_CONNECTION_MAX_RETRIES", "5"))
+    )
+    celery_task_max_retries: int = field(
+        default_factory=lambda: int(os.getenv("CELERY_TASK_MAX_RETRIES", "3"))
+    )
+    celery_retry_backoff_base_seconds: int = field(
+        default_factory=lambda: int(os.getenv("CELERY_RETRY_BACKOFF_BASE_SECONDS", "2"))
+    )
+    celery_retry_backoff_max_seconds: int = field(
+        default_factory=lambda: int(os.getenv("CELERY_RETRY_BACKOFF_MAX_SECONDS", "60"))
+    )
+    celery_task_always_eager: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("CELERY_TASK_ALWAYS_EAGER"), default=False)
+    )
+
 
 def get_settings() -> Settings:
     return Settings()

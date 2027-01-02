@@ -1,9 +1,29 @@
+x-backend-env: &backend-env
+  APP_ENV: ${APP_ENV:-development}
+  FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+  ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+  DATABASE_URL: ${DATABASE_URL:-}
+  AUTH_SQLITE_PATH: ${AUTH_SQLITE_PATH:-/data/buzzflow_auth.db}
+  AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:-}
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+  REDIS_FAIL_CLOSED: ${REDIS_FAIL_CLOSED:-true}
+  CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/0}
+  CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/0}
+  CELERY_DEFAULT_QUEUE: ${CELERY_DEFAULT_QUEUE:-buzzflow}
+  CELERY_WORKER_PREFETCH_MULTIPLIER: ${CELERY_WORKER_PREFETCH_MULTIPLIER:-1}
+  CELERY_TASK_ACKS_LATE: ${CELERY_TASK_ACKS_LATE:-true}
+  CELERY_TASK_REJECT_ON_WORKER_LOST: ${CELERY_TASK_REJECT_ON_WORKER_LOST:-true}
+  CELERY_RESULT_EXPIRES_SECONDS: ${CELERY_RESULT_EXPIRES_SECONDS:-86400}
+  CELERY_TASK_SOFT_TIME_LIMIT_SECONDS: ${CELERY_TASK_SOFT_TIME_LIMIT_SECONDS:-60}
+  CELERY_TASK_TIME_LIMIT_SECONDS: ${CELERY_TASK_TIME_LIMIT_SECONDS:-120}
+
 services:
   redis:
     image: redis:7-alpine
     container_name: buzzflow-redis
     restart: unless-stopped
     ports:
+      # Bound strictly to loopback — never expose Redis publicly.
       - "127.0.0.1:6379:6379"
     command:
       - redis-server
@@ -22,5 +42,47 @@ services:
       retries: 5
       start_period: 5s
 
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: buzzflow-api
+    restart: unless-stopped
+    environment: *backend-env
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - buzzflow_sqlite_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  celery-worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: buzzflow-celery-worker
+    restart: unless-stopped
+    command: ["celery", "-A", "app.core.celery_app.celery_app", "worker", "--loglevel=info", "-Q", "buzzflow", "--concurrency=2"]
+    environment: *backend-env
+    volumes:
+      - buzzflow_sqlite_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "celery", "-A", "app.core.celery_app.celery_app", "inspect", "ping", "--timeout=3"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
 volumes:
   buzzflow_redis_data:
+  buzzflow_sqlite_data:
